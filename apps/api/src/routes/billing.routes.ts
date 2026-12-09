@@ -17,6 +17,7 @@ import {
 import {
   createTripayTransaction,
   getTripayChannels,
+  processTripayPpobWebhook,
   processTripayWebhook
 } from "../services/tripay.service";
 import { buildInvoiceVariables, queueTriggerNotification } from "../services/fonnte.service";
@@ -399,6 +400,21 @@ export async function registerBillingRoutes(app: FastifyInstance) {
       return result;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Webhook error";
+      return reply.code(400).send({ success: false, message: msg });
+    }
+  });
+
+  // Webhook Tripay Merchant 2 (Khusus Top-Up Saldo / PPOB Pelanggan)
+  app.post("/api/webhooks/tripay-ppob", async (request, reply) => {
+    const signature = String(request.headers["x-callback-signature"] || "");
+    const rawBody =
+      request.rawBodyText ||
+      (typeof request.body === "string" ? request.body : JSON.stringify(request.body || {}));
+    try {
+      const result = await processTripayPpobWebhook(rawBody, signature);
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Webhook PPOB error";
       return reply.code(400).send({ success: false, message: msg });
     }
   });

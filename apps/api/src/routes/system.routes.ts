@@ -6,7 +6,52 @@ import { requireAuth, requirePermission } from "../lib/auth";
 import { createAndEnqueueWaLog } from "../services/fonnte.service";
 import { enqueueWhatsappMessage } from "../lib/queues";
 
+export function validateLogoUrl(raw: string | null | undefined): string | null {
+  if (raw === undefined || raw === null) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("data:")) {
+    if (trimmed.length > 750_000) {
+      throw new Error("Ukuran logo melebihi batas maksimal 500 KB");
+    }
+    if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+      throw new Error("Format logo base64 harus PNG, JPG/JPEG, atau WEBP");
+    }
+    return trimmed;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("URL logo ISP tidak valid");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("URL logo ISP hanya boleh menggunakan http:// atau https://");
+  }
+  if (trimmed.length > 2048) {
+    throw new Error("URL logo terlalu panjang (maks 2048 karakter)");
+  }
+  return trimmed;
+}
+
 export async function registerSystemRoutes(app: FastifyInstance) {
+  // Public Branding (Nama & Logo ISP untuk Halaman Login & Portal)
+  app.get("/api/public/branding", async () => {
+    const s = await prisma.systemSetting.upsert({
+      where: { id: "default" },
+      update: {},
+      create: { id: "default" }
+    });
+    return {
+      companyName: s.companyName,
+      companySlogan: s.companySlogan,
+      companyLogoUrl: s.companyLogoUrl,
+      csWhatsapp: s.csWhatsapp,
+      portalInfoBanner: s.portalInfoBanner,
+      portalLoginMode: s.portalLoginMode
+    };
+  });
+
   // WhatsApp Gateway (/whatsapp)
   app.get("/api/whatsapp/logs", { preHandler: [requirePermission("whatsapp.view")] }, async () => {
     return prisma.waLog.findMany({ orderBy: { createdAt: "desc" }, take: 200 });
@@ -134,13 +179,17 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       ...s,
       tripayApiKeyEnc: undefined,
       tripayPrivateKeyEnc: undefined,
+      tripayPpobApiKeyEnc: undefined,
+      tripayPpobPrivateKeyEnc: undefined,
       fonnteTokenEnc: undefined,
+      telegramBotTokenEnc: undefined,
       hasTripayKeys: Boolean(s.tripayApiKeyEnc && s.tripayPrivateKeyEnc),
+      hasTripayPpobKeys: Boolean(s.tripayPpobApiKeyEnc && s.tripayPpobPrivateKeyEnc),
       hasFonnteToken: Boolean(s.fonnteTokenEnc)
     };
   });
 
-  app.put("/api/settings", { preHandler: [requirePermission("setting.manage")] }, async (request) => {
+  app.put("/api/settings", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
     const body = (request.body || {}) as Record<string, unknown>;
     const updateData: Record<string, unknown> = {};
     const stringFields = [
@@ -156,6 +205,8 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       "portalLoginMode",
       "tripayEnv",
       "tripayMerchantCode",
+      "tripayPpobEnv",
+      "tripayPpobMerchantCode",
       "telegramGroupId",
       "hotspotName",
       "hotspotDnsName",
@@ -167,6 +218,17 @@ export async function registerSystemRoutes(app: FastifyInstance) {
         updateData[f] = body[f];
       }
     }
+    if (body.companyLogoUrl === null || body.companyLogoUrl === "") {
+      updateData.companyLogoUrl = null;
+    } else if (typeof body.companyLogoUrl === "string") {
+      try {
+        updateData.companyLogoUrl = validateLogoUrl(body.companyLogoUrl);
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : "Logo ISP tidak valid"
+        });
+      }
+    }
     if (typeof body.fonnteDelaySeconds === "number") {
       updateData.fonnteDelaySeconds = body.fonnteDelaySeconds;
     }
@@ -175,6 +237,12 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     }
     if (typeof body.tripayPrivateKey === "string" && body.tripayPrivateKey.trim()) {
       updateData.tripayPrivateKeyEnc = encryptSecret(body.tripayPrivateKey.trim());
+    }
+    if (typeof body.tripayPpobApiKey === "string" && body.tripayPpobApiKey.trim()) {
+      updateData.tripayPpobApiKeyEnc = encryptSecret(body.tripayPpobApiKey.trim());
+    }
+    if (typeof body.tripayPpobPrivateKey === "string" && body.tripayPpobPrivateKey.trim()) {
+      updateData.tripayPpobPrivateKeyEnc = encryptSecret(body.tripayPpobPrivateKey.trim());
     }
     if (typeof body.fonnteToken === "string" && body.fonnteToken.trim()) {
       updateData.fonnteTokenEnc = encryptSecret(body.fonnteToken.trim());

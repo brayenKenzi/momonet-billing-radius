@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { isIpAllowedByWhitelist } from "../lib/auth";
 import { decryptSecret, encryptSecret } from "../lib/crypto";
 import { escapeMikrotikString, formatMikrotikSecretLine } from "../routes/core.routes";
+import { validateLogoUrl } from "../routes/system.routes";
+import { verifyTripayCallbackSignature } from "../services/tripay.service";
 import { validateOltTarget } from "../services/olt.service";
 import { escapeHtml, renderVoucherRowHtml, sanitizeHtmlTemplate } from "../services/voucher.service";
 
@@ -50,5 +52,23 @@ describe("security & sanitization audit", () => {
     expect(line).toContain('password="pw\\\\1\\"2"');
     expect(line).toContain('remote-address="10.20.30.40"');
     expect(line).toContain('comment="BRAYEN \\"VIP\\""');
+  });
+
+  it("validates ISP logo URLs and rejects SVG/script payloads", () => {
+    expect(validateLogoUrl("")).toBeNull();
+    expect(validateLogoUrl("https://cdn.example.com/logo.png")).toBe("https://cdn.example.com/logo.png");
+    expect(validateLogoUrl("data:image/png;base64,iVBORw0KGgo=")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(() => validateLogoUrl("data:image/svg+xml;base64,PHN2Zz4=")).toThrow();
+    expect(() => validateLogoUrl("javascript:alert(1)")).toThrow();
+  });
+
+  it("isolates Tripay callback HMAC signatures between billing and PPOB merchants", () => {
+    const crypto = require("crypto") as typeof import("crypto");
+    const raw = JSON.stringify({ reference: "T999", status: "PAID", total_amount: 50000 });
+    const ppobKey = "ppob_private_secret_key";
+    const billingKey = "billing_private_secret_key";
+    const sig = crypto.createHmac("sha256", ppobKey).update(raw).digest("hex");
+    expect(verifyTripayCallbackSignature(raw, sig, ppobKey)).toBe(true);
+    expect(verifyTripayCallbackSignature(raw, sig, billingKey)).toBe(false);
   });
 });

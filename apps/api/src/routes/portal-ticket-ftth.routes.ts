@@ -7,8 +7,14 @@ import { requireAuth, requirePermission } from "../lib/auth";
 import { createRateLimiter } from "../lib/rate-limit";
 import { computeTicketSlaMinutes, sendTelegramAlert } from "../services/telegram.service";
 import { queueTriggerNotification } from "../services/fonnte.service";
-import { createTripayTransaction, getTripayChannels } from "../services/tripay.service";
+import {
+  createTripayClientTopup,
+  createTripayTransaction,
+  getTripayChannels,
+  getTripayPpobChannels
+} from "../services/tripay.service";
 import { listGenieDevices, setGenieWifi } from "../services/genieacs.service";
+import { listOnlineSessions } from "../services/radius-sync.service";
 
 function parseCoords(raw: string | null | undefined): [number, number] | null {
   if (!raw) return null;
@@ -371,30 +377,71 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
     const customerId = await requireClientAuth(request, reply);
     if (!customerId) return;
 
-    const [sys, subscriptions, invoices, tickets] = await Promise.all([
-      prisma.systemSetting.findUnique({ where: { id: "default" } }),
-      prisma.subscription.findMany({
-        where: { customerId },
-        include: { profile: true }
-      }),
-      prisma.invoice.findMany({
-        where: { subscription: { customerId } },
-        orderBy: { createdAt: "desc" },
-        take: 20
-      }),
-      prisma.ticket.findMany({
-        where: { customerId },
-        include: { replies: { orderBy: { createdAt: "asc" } } },
-        orderBy: { createdAt: "desc" }
-      })
-    ]);
+    const [sys, customer, subscriptions, invoices, tickets, topups, walletLedger, onlineSessions] =
+      await Promise.all([
+        prisma.systemSetting.findUnique({ where: { id: "default" } }),
+        prisma.customer.findUniqueOrThrow({ where: { id: customerId } }),
+        prisma.subscription.findMany({
+          where: { customerId },
+          include: { profile: true, nas: true }
+        }),
+        prisma.invoice.findMany({
+          where: { subscription: { customerId } },
+          orderBy: { createdAt: "desc" },
+          take: 25
+        }),
+        prisma.ticket.findMany({
+          where: { customerId },
+          include: { replies: { orderBy: { createdAt: "asc" } } },
+          orderBy: { createdAt: "desc" }
+        }),
+        prisma.clientWalletTopup.findMany({
+          where: { customerId },
+          orderBy: { createdAt: "desc" },
+          take: 15
+        }),
+        prisma.clientWalletLedger.findMany({
+          where: { customerId },
+          orderBy: { createdAt: "desc" },
+          take: 20
+        }),
+        listOnlineSessions(500).catch(() => [])
+      ]);
+
+    const onlineMap = new Map(onlineSessions.map((s) => [s.username, s]));
 
     return {
       infoBanner: sys?.portalInfoBanner || "",
       companyName: sys?.companyName || "MOMO NETWORK",
-      subscriptions: subscriptions.map((s) => ({ ...s, passwordEnc: undefined })),
+      companySlogan: sys?.companySlogan || "Solusi Internet Cepat & Stabil",
+      companyLogoUrl: sys?.companyLogoUrl || null,
+      csWhatsapp: sys?.csWhatsapp || "",
+      hasPpobTripay: Boolean(
+        sys?.tripayPpobMerchantCode && sys?.tripayPpobApiKeyEnc && sys?.tripayPpobPrivateKeyEnc
+      ),
+      customer: {
+        id: customer.id,
+        customerCode: customer.customerCode,
+        name: customer.name,
+        phone: customer.phone,
+        email: customer.email,
+        address: customer.address,
+        walletBalance: customer.walletBalance
+      },
+      subscriptions: subscriptions.map((s) => {
+        const sess = onlineMap.get(s.username);
+        return {
+          ...s,
+          passwordEnc: undefined,
+          isOnline: Boolean(sess),
+          activeIp: sess?.framedipaddress || s.staticIp || null,
+          activeMac: sess?.callingstationid || s.macAddress || null
+        };
+      }),
       invoices,
-      tickets
+      tickets,
+      topups,
+      walletLedger
     };
   });
 
@@ -419,21 +466,88 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   app.post("/api/rest/v1/client/tiket", async (request, reply) => {
     const customerId = await requireClientAuth(request, reply);
     if (!customerId) return;
-    const body = (request.body || {}) as { title?: string; description?: string };
+    const body = (request.body || {}) as {
+      title?: string;
+      description?: string;
+      priority?: string;
+      serviceNumber?: string;
+      address?: string;
+      phone?: string;
+    };
     if (!body.title) return reply.code(400).send({ error: "Judul keluhan wajib diisi" });
     const customer = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
+    const extraLines = [
+      body.serviceNumber ? `No. Layanan: ${body.serviceNumber}` : "",
+      body.address ? `Lokasi/Koordinat: ${body.address}` : "",
+      body.phone ? `WA Kontak: ${body.phone}` : ""
+    ].filter(Boolean);
+    const fullDescription = [body.description || "", ...extraLines].filter(Boolean).join("\n");
+    const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes((body.priority || "").toUpperCase())
+      ? (body.priority || "").toUpperCase()
+      : "MEDIUM";
     const created = await prisma.ticket.create({
       data: {
         ticketNumber: `TKT-${Date.now().toString().slice(-6)}`,
         customerId,
         title: body.title,
-        description: body.description || null,
-        priority: "MEDIUM",
+        description: fullDescription || null,
+        priority,
         status: "BARU",
         createdBy: customer.name
       }
     });
     return reply.code(201).send(created);
+  });
+
+  app.put("/api/rest/v1/client/profile", async (request, reply) => {
+    const customerId = await requireClientAuth(request, reply);
+    if (!customerId) return;
+    const body = (request.body || {}) as { phone?: string; email?: string | null; address?: string };
+    if (!body.phone?.trim() || !body.address?.trim()) {
+      return reply.code(400).send({ error: "No. HP dan alamat wajib diisi" });
+    }
+    const updated = await prisma.customer.update({
+      where: { id: customerId },
+      data: {
+        phone: body.phone.trim(),
+        email: body.email?.trim() || null,
+        address: body.address.trim()
+      }
+    });
+    return {
+      ok: true,
+      customer: {
+        id: updated.id,
+        name: updated.name,
+        phone: updated.phone,
+        email: updated.email,
+        address: updated.address,
+        walletBalance: updated.walletBalance
+      }
+    };
+  });
+
+  app.get("/api/rest/v1/client/topup/channels", async (request, reply) => {
+    const customerId = await requireClientAuth(request, reply);
+    if (!customerId) return;
+    return getTripayPpobChannels();
+  });
+
+  app.post("/api/rest/v1/client/topup", async (request, reply) => {
+    const customerId = await requireClientAuth(request, reply);
+    if (!customerId) return;
+    const body = (request.body || {}) as { amount?: number; channelCode?: string };
+    if (!body.amount || !body.channelCode) {
+      return reply.code(400).send({ error: "Nominal dan channel pembayaran wajib diisi" });
+    }
+    try {
+      const tx = await createTripayClientTopup(customerId, Number(body.amount), body.channelCode);
+      return reply.code(201).send(tx);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : "Gagal membuat transaksi Top-Up"
+      });
+    }
   });
 
   app.get("/api/rest/v1/client/wifi", async (request, reply) => {
@@ -448,6 +562,10 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
       return {
         serviceNumber: s.serviceNumber,
         deviceId: s.acsDeviceId,
+        manufacturer: acs?.manufacturer || "-",
+        productClass: acs?.productClass || "-",
+        rxPower: acs?.rxPower ?? null,
+        uptimeSec: acs?.uptimeSec ?? null,
         ssid24: acs?.ssid24 || null,
         ssid5: acs?.ssid5 || null,
         online: acs?.online || false

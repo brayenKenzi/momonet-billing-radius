@@ -1,0 +1,111 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+
+export interface BrandingData {
+  companyName: string;
+  companySlogan: string;
+  companyLogoUrl: string | null;
+  csWhatsapp: string;
+  portalInfoBanner: string;
+  portalLoginMode: string;
+}
+
+export const DEFAULT_BRANDING: BrandingData = {
+  companyName: "MOMO NETWORK",
+  companySlogan: "Billing ISP & FreeRADIUS Core",
+  companyLogoUrl: null,
+  csWhatsapp: "",
+  portalInfoBanner: "",
+  portalLoginMode: "NO_PASS_WEB_OTP"
+};
+
+function computeInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0] || ""}${words[1][0] || ""}`.toUpperCase();
+  }
+  return (words[0] || "MN").slice(0, 2).toUpperCase();
+}
+
+export function usePublicBranding(): BrandingData {
+  const [branding, setBranding] = useState<BrandingData>(DEFAULT_BRANDING);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      fetch("/api/public/branding", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (active && data && typeof data.companyName === "string") {
+            setBranding({
+              companyName: data.companyName || DEFAULT_BRANDING.companyName,
+              companySlogan: data.companySlogan || DEFAULT_BRANDING.companySlogan,
+              companyLogoUrl: data.companyLogoUrl || null,
+              csWhatsapp: data.csWhatsapp || "",
+              portalInfoBanner: data.portalInfoBanner || "",
+              portalLoginMode: data.portalLoginMode || "NO_PASS_WEB_OTP"
+            });
+          }
+        })
+        .catch(() => null);
+    };
+
+    load();
+    const onUpdated = () => load();
+    window.addEventListener("br_branding_updated", onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("br_branding_updated", onUpdated);
+    };
+  }, []);
+
+  return branding;
+}
+
+export function BrandMark({
+  branding,
+  size = "md",
+  className = ""
+}: {
+  branding: Pick<BrandingData, "companyName" | "companyLogoUrl">;
+  size?: "sm" | "md" | "lg";
+  className?: string;
+}) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [branding.companyLogoUrl]);
+
+  const sizeClass =
+    size === "lg"
+      ? "h-14 w-14 rounded-2xl text-lg"
+      : size === "sm"
+        ? "h-9 w-9 rounded-xl text-xs"
+        : "h-11 w-11 rounded-xl text-sm";
+
+  if (branding.companyLogoUrl && !imgError) {
+    return (
+      <div
+        className={`flex shrink-0 items-center justify-center overflow-hidden bg-white p-1 outline-1 outline-black/10 -outline-offset-1 dark:bg-slate-900 dark:outline-white/10 ${sizeClass} ${className}`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={branding.companyLogoUrl}
+          alt={`Logo ${branding.companyName}`}
+          onError={() => setImgError(true)}
+          className="h-full w-full object-contain"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`flex shrink-0 items-center justify-center bg-teal-600 font-mono font-bold text-white shadow-sm dark:bg-teal-500 dark:text-slate-950 ${sizeClass} ${className}`}
+    >
+      {computeInitials(branding.companyName)}
+    </div>
+  );
+}

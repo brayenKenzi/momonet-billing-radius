@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { SIDEBAR_MENU } from "./nav-items";
 import { apiFetch } from "@/lib/api";
+import { BrandMark, usePublicBranding } from "@/components/BrandMark";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   LayoutDashboard,
@@ -81,6 +82,7 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const branding = usePublicBranding();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(false);
   const [clock, setClock] = useState("");
@@ -142,16 +144,14 @@ export function AppShell({
   const renderSidebarBody = () => (
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
-        <Link href="/home" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-600 font-mono text-sm font-bold text-white dark:bg-teal-500 dark:text-slate-950">
-            MN
-          </div>
-          <div>
-            <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              MomoNet RADIUS
+        <Link href="/home" className="flex min-w-0 items-center gap-2.5">
+          <BrandMark branding={branding} size="sm" />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              {branding.companyName}
             </div>
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Billing & ISP Core
+            <div className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {branding.companySlogan}
             </div>
           </div>
         </Link>

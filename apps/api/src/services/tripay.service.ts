@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { prisma } from "../lib/db";
 import { decryptSecret } from "../lib/crypto";
 import { settleInvoicePayment } from "./billing.service";
+import { createAndEnqueueWaLog } from "./fonnte.service";
 
 interface TripayRuntimeConfig {
   env: "sandbox" | "production";
@@ -240,4 +241,238 @@ export async function processTripayWebhook(rawBody: string, signatureHeader: str
   }
 
   return { success: true, idempotent: false, unisolated: false };
+}
+
+// === Tripay Merchant 2 — Khusus Top-Up Saldo & PPOB Pelanggan (Audit Terpisah) ===
+export async function getTripayPpobConfig(): Promise<TripayRuntimeConfig> {
+  const sys = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+  const env = ((sys?.tripayPpobEnv || process.env.TRIPAY_PPOB_ENV || "sandbox") === "production"
+    ? "production"
+    : "sandbox") as "sandbox" | "production";
+
+  const merchantCode = sys?.tripayPpobMerchantCode || process.env.TRIPAY_PPOB_MERCHANT_CODE || "";
+  const apiKey = sys?.tripayPpobApiKeyEnc
+    ? decryptSecret(sys.tripayPpobApiKeyEnc)
+    : process.env.TRIPAY_PPOB_API_KEY || "";
+  const privateKey = sys?.tripayPpobPrivateKeyEnc
+    ? decryptSecret(sys.tripayPpobPrivateKeyEnc)
+    : process.env.TRIPAY_PPOB_PRIVATE_KEY || "";
+
+  return {
+    env,
+    merchantCode,
+    apiKey,
+    privateKey,
+    baseUrl:
+      env === "production" ? "https://tripay.co.id/api" : "https://tripay.co.id/api-sandbox"
+  };
+}
+
+export async function getTripayPpobChannels() {
+  const cfg = await getTripayPpobConfig();
+  if (!cfg.apiKey) {
+    return [
+      { code: "QRIS", name: "QRIS (Tripay PPOB)", group: "E-Wallet", active: true, configured: false },
+      { code: "BRIVA", name: "BRI Virtual Account", group: "Virtual Account", active: true, configured: false },
+      { code: "BCAVA", name: "BCA Virtual Account", group: "Virtual Account", active: true, configured: false },
+      { code: "BNIVA", name: "BNI Virtual Account", group: "Virtual Account", active: true, configured: false },
+      { code: "MANDIRIVA", name: "Mandiri Virtual Account", group: "Virtual Account", active: true, configured: false }
+    ];
+  }
+
+  const resp = await fetch(`${cfg.baseUrl}/merchant/payment-channel`, {
+    headers: { Authorization: `Bearer ${cfg.apiKey}` }
+  });
+  const json = (await resp.json()) as {
+    success?: boolean;
+    data?: Array<{ code: string; name: string; group: string; active: boolean }>;
+  };
+  return json.data || [];
+}
+
+export async function createTripayClientTopup(customerId: string, amount: number, channelCode: string) {
+  const cleanAmount = Math.round(Number(amount));
+  if (!Number.isFinite(cleanAmount) || cleanAmount < 10_000 || cleanAmount > 10_000_000) {
+    throw new Error("Nominal Top-Up harus antara Rp 10.000 sampai Rp 10.000.000");
+  }
+
+  const cfg = await getTripayPpobConfig();
+  if (!cfg.apiKey || !cfg.privateKey || !cfg.merchantCode) {
+    throw new Error(
+      "Kredensial Tripay Merchant 2 (Top-Up PPOB) belum diatur. Silakan isi di Setting > Pembayaran (Tripay)."
+    );
+  }
+
+  const customer = await prisma.customer.findUnique({ where: { id: customerId } });
+  if (!customer) throw new Error("Data pelanggan tidak ditemukan");
+
+  const rand = crypto.randomBytes(3).toString("hex").toUpperCase();
+  const merchantRef = `TOPUP-${Date.now()}-${rand}`;
+  const signature = createTripaySignature({
+    merchantCode: cfg.merchantCode,
+    merchantRef,
+    amount: cleanAmount,
+    privateKey: cfg.privateKey
+  });
+
+  const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+  const payload = {
+    method: channelCode,
+    merchant_ref: merchantRef,
+    amount: cleanAmount,
+    customer_name: customer.name,
+    customer_email: customer.email || `${customer.customerCode.toLowerCase()}@momonet.local`,
+    customer_phone: customer.phone,
+    order_items: [
+      {
+        sku: "WALLET-TOPUP",
+        name: `Top-Up Saldo PPOB (${customer.name})`,
+        price: cleanAmount,
+        quantity: 1
+      }
+    ],
+    callback_url: `${publicUrl}/api/webhooks/tripay-ppob`,
+    return_url: `${publicUrl}/portal`,
+    expired_time: Math.floor(Date.now() / 1000) + 24 * 3600,
+    signature
+  };
+
+  const resp = await fetch(`${cfg.baseUrl}/transaction/create`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const result = (await resp.json()) as {
+    success?: boolean;
+    message?: string;
+    data?: {
+      reference: string;
+      merchant_ref: string;
+      payment_method: string;
+      payment_name: string;
+      pay_code?: string;
+      checkout_url?: string;
+      amount: number;
+      fee_merchant: number;
+      fee_customer: number;
+      amount_received: number;
+      status: string;
+      expired_time?: number;
+    };
+  };
+
+  if (!resp.ok || !result.success || !result.data) {
+    throw new Error(result.message || "Gagal membuat transaksi Top-Up Tripay");
+  }
+
+  const d = result.data;
+  return prisma.clientWalletTopup.create({
+    data: {
+      customerId: customer.id,
+      merchantRef: d.merchant_ref,
+      externalRef: d.reference,
+      provider: "TRIPAY_PPOB",
+      channel: d.payment_method,
+      channelName: d.payment_name,
+      payCode: d.pay_code || null,
+      checkoutUrl: d.checkout_url || null,
+      amount: d.amount,
+      feeMerchant: d.fee_merchant || 0,
+      feeCustomer: d.fee_customer || 0,
+      netAmount: d.amount_received || d.amount,
+      status: d.status || "UNPAID",
+      expiredAt: d.expired_time ? new Date(d.expired_time * 1000) : null,
+      rawPayload: result as unknown as object
+    }
+  });
+}
+
+export async function processTripayPpobWebhook(rawBody: string, signatureHeader: string) {
+  const cfg = await getTripayPpobConfig();
+  if (!verifyTripayCallbackSignature(rawBody, signatureHeader, cfg.privateKey)) {
+    throw new Error("Signature webhook Tripay PPOB tidak valid");
+  }
+
+  const payload = JSON.parse(rawBody) as {
+    reference: string;
+    merchant_ref: string;
+    payment_method: string;
+    total_amount: number;
+    status: string;
+    paid_at?: number;
+  };
+
+  const topup = await prisma.clientWalletTopup.findUnique({
+    where: { externalRef: payload.reference },
+    include: { customer: true }
+  });
+  if (!topup) {
+    throw new Error(`Referensi Top-Up Tripay PPOB tidak ditemukan: ${payload.reference}`);
+  }
+
+  if (topup.status === "PAID") {
+    return { success: true, idempotent: true };
+  }
+
+  if (payload.status !== "PAID") {
+    await prisma.clientWalletTopup.update({
+      where: { id: topup.id },
+      data: {
+        status: payload.status || topup.status,
+        rawPayload: payload as unknown as object
+      }
+    });
+    return { success: true, idempotent: false };
+  }
+
+  const creditResult = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.clientWalletTopup.updateMany({
+      where: { id: topup.id, status: { not: "PAID" } },
+      data: {
+        status: "PAID",
+        paidAt: new Date((payload.paid_at || Date.now() / 1000) * 1000),
+        rawPayload: payload as unknown as object
+      }
+    });
+    if (claimed.count === 0) {
+      return { idempotent: true, balanceAfter: topup.customer.walletBalance };
+    }
+
+    const cust = await tx.customer.findUniqueOrThrow({ where: { id: topup.customerId } });
+    const balanceBefore = cust.walletBalance;
+    const creditAmount = topup.amount;
+    const balanceAfter = balanceBefore + creditAmount;
+
+    await tx.customer.update({
+      where: { id: cust.id },
+      data: { walletBalance: balanceAfter }
+    });
+
+    await tx.clientWalletLedger.create({
+      data: {
+        customerId: cust.id,
+        type: "TOPUP",
+        amount: creditAmount,
+        balanceBefore,
+        balanceAfter,
+        reference: payload.reference,
+        description: `Top-Up Saldo via Tripay (${payload.payment_method})`
+      }
+    });
+
+    return { idempotent: false, balanceAfter };
+  });
+
+  if (!creditResult.idempotent && topup.customer.phone) {
+    await createAndEnqueueWaLog({
+      phone: topup.customer.phone,
+      message: `Top-Up Saldo sebesar Rp ${topup.amount.toLocaleString("id-ID")} berhasil masuk. Saldo aktif Anda sekarang: Rp ${creditResult.balanceAfter.toLocaleString("id-ID")}.`
+    }).catch(() => null);
+  }
+
+  return { success: true, idempotent: creditResult.idempotent };
 }

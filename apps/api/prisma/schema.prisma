@@ -214,18 +214,21 @@ model ServiceProfile {
 }
 
 model Customer {
-  id            String         @id @default(cuid())
-  customerCode  String         @unique
+  id            String               @id @default(cuid())
+  customerCode  String               @unique
   name          String
   phone         String
   email         String?
   address       String
   coordinates   String?
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  walletBalance Int                  @default(0)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
   subscriptions Subscription[]
   tickets       Ticket[]
   otps          ClientOtp[]
+  topups        ClientWalletTopup[]
+  walletLedger  ClientWalletLedger[]
 }
 
 model Subscription {
@@ -397,30 +400,35 @@ model WaLog {
 }
 
 model SystemSetting {
-  id                    String   @id @default("default")
-  companyName           String   @default("MOMO NETWORK")
-  companySlogan         String   @default("Solusi Internet Cepat & Stabil")
-  companyAddress        String   @default("")
-  csWhatsapp            String   @default("")
-  invoiceSignerName     String   @default("Admin Keuangan")
-  invoiceSignerRole     String   @default("Finance")
-  invoiceFooter         String   @default("Terima kasih atas kepercayaan Anda.")
-  invoiceWatermark      String   @default("LUNAS")
-  portalInfoBanner      String   @default("Selamat datang di Portal Pelanggan.")
-  portalLoginMode       String   @default("NO_PASS_WEB_OTP")
-  tripayEnv             String   @default("sandbox")
-  tripayMerchantCode    String?
-  tripayApiKeyEnc       String?
-  tripayPrivateKeyEnc   String?
-  fonnteTokenEnc        String?
-  fonnteDelaySeconds    Int      @default(3)
-  telegramGroupId       String?
-  telegramBotTokenEnc   String?
-  hotspotName           String   @default("MOMO HOTSPOT")
-  hotspotDnsName        String   @default("hotspot.momonet.id")
-  genieacsNbiUrl        String   @default("http://172.25.0.1:7557")
-  adminWhitelistIp      String?
-  updatedAt             DateTime @updatedAt
+  id                      String   @id @default("default")
+  companyName             String   @default("MOMO NETWORK")
+  companySlogan           String   @default("Solusi Internet Cepat & Stabil")
+  companyLogoUrl          String?
+  companyAddress          String   @default("")
+  csWhatsapp              String   @default("")
+  invoiceSignerName       String   @default("Admin Keuangan")
+  invoiceSignerRole       String   @default("Finance")
+  invoiceFooter           String   @default("Terima kasih atas kepercayaan Anda.")
+  invoiceWatermark        String   @default("LUNAS")
+  portalInfoBanner        String   @default("Selamat datang di Portal Pelanggan.")
+  portalLoginMode         String   @default("NO_PASS_WEB_OTP")
+  tripayEnv               String   @default("sandbox")
+  tripayMerchantCode      String?
+  tripayApiKeyEnc         String?
+  tripayPrivateKeyEnc     String?
+  tripayPpobEnv           String   @default("sandbox")
+  tripayPpobMerchantCode  String?
+  tripayPpobApiKeyEnc     String?
+  tripayPpobPrivateKeyEnc String?
+  fonnteTokenEnc          String?
+  fonnteDelaySeconds      Int      @default(3)
+  telegramGroupId         String?
+  telegramBotTokenEnc     String?
+  hotspotName             String   @default("MOMO HOTSPOT")
+  hotspotDnsName          String   @default("hotspot.momonet.id")
+  genieacsNbiUrl          String   @default("http://172.25.0.1:7557")
+  adminWhitelistIp        String?
+  updatedAt               DateTime @updatedAt
 }
 
 // === Entitas Phase 2–4 ===
@@ -640,4 +648,45 @@ model LibreQosSetting {
   lastSyncStatus      String?
   lastSyncCount       Int       @default(0)
   updatedAt           DateTime  @updatedAt
+}
+
+// === Wallet & Top-Up PPOB Pelanggan (Merchant Tripay Terpisah) ===
+model ClientWalletTopup {
+  id          String    @id @default(cuid())
+  customerId  String
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  merchantRef String    @unique
+  externalRef String    @unique
+  provider    String    @default("TRIPAY_PPOB")
+  channel     String
+  channelName String?
+  payCode     String?
+  checkoutUrl String?
+  amount      Int
+  feeMerchant Int       @default(0)
+  feeCustomer Int       @default(0)
+  netAmount   Int
+  status      String    @default("UNPAID") // UNPAID | PAID | EXPIRED | FAILED
+  expiredAt   DateTime?
+  paidAt      DateTime?
+  rawPayload  Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([customerId, createdAt])
+}
+
+model ClientWalletLedger {
+  id            String   @id @default(cuid())
+  customerId    String
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type          String   // TOPUP | PPOB_DEBIT | REFUND | ADMIN_ADJUST
+  amount        Int
+  balanceBefore Int
+  balanceAfter  Int
+  reference     String?
+  description   String
+  createdAt     DateTime @default(now())
+
+  @@index([customerId, createdAt])
 }
