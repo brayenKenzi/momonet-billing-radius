@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isIpAllowedByWhitelist } from "../lib/auth";
 import { decryptSecret, encryptSecret } from "../lib/crypto";
 import { escapeMikrotikString, formatMikrotikSecretLine } from "../routes/core.routes";
-import { validateLogoUrl } from "../routes/system.routes";
+import { maskCustomerName, validateLogoUrl } from "../routes/system.routes";
 import { verifyTripayCallbackSignature } from "../services/tripay.service";
 import { validateOltTarget } from "../services/olt.service";
 import { escapeHtml, renderVoucherRowHtml, sanitizeHtmlTemplate } from "../services/voucher.service";
@@ -70,5 +70,11 @@ describe("security & sanitization audit", () => {
     const sig = crypto.createHmac("sha256", ppobKey).update(raw).digest("hex");
     expect(verifyTripayCallbackSignature(raw, sig, ppobKey)).toBe(true);
     expect(verifyTripayCallbackSignature(raw, sig, billingKey)).toBe(false);
+  });
+
+  it("masks customer names on public isolir lookup endpoint", () => {
+    expect(maskCustomerName("BRAYEN KENZI")).toBe("BR***N KE**I");
+    expect(maskCustomerName("ALI")).toBe("A*I");
+    expect(maskCustomerName("AB")).toBe("A*");
   });
 });

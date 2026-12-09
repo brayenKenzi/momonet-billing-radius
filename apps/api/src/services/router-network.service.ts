@@ -71,7 +71,7 @@ export function allocateNextVpnIp(existingIps: string[]): string {
 }
 
 /**
- * Hitung pembagian subnet IP Client Active & IP Client Isolir mengikuti logika RLRadius:
+ * Hitung pembagian subnet IP Client Active & IP Client Isolir otomatis:
  * - Pool Active menggunakan CIDR input (default 10.200.192.1/20 -> 10.200.192.2 - 10.200.207.254)
  * - Pool Isolir otomatis mengambil blok /23 berikutnya tepat setelah broadcast Active
  *   (default 10.200.208.0/23 -> gateway .1, range 10.200.208.10 - 10.200.209.254)
@@ -165,7 +165,7 @@ export function findConflictingRouter(
 
 /**
  * Alokasi segment CIDR Pool Active yang unik per site/router agar semua ONT dapat diremote
- * dari Core/NOC tanpa konflik IP (contoh: Site 1 10.200.0.1/20, Site 2 10.201.0.1/20, dst.).
+ * tanpa konflik IP (contoh: Site 1 10.200.0.1/20, Site 2 10.201.0.1/20, dst.).
  */
 export function allocateNextActiveCidr(existingCidrs: string[], prefixInput = 20): string {
   const prefix = Number.isInteger(prefixInput) ? Math.min(28, Math.max(16, prefixInput)) : 20;
@@ -214,7 +214,7 @@ export function generateRemoteOntRoutesScript(
   }
   const lines = [
     `# === SCRIPT STATIC ROUTE CORE ROUTER (AKSES REMOTE ONT LINTAS SITE BEBAS KONFLIK) ===`,
-    `# Tempelkan di Core Router / Router NOC agar semua segmen ONT di tiap site bisa diremote`,
+    `# Tempelkan di Core Router / Router Pusat agar semua segmen ONT di tiap site bisa diremote`,
     `/ip route`,
     `rem [find comment~"REMOTE_ONT_SITE"]`
   ];

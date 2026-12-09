@@ -548,7 +548,7 @@ export default function RoutersPage() {
         </Surface>
       </div>
 
-      {/* Modal Tambah / Edit Router ala RLRadius */}
+      {/* Modal Tambah / Edit Router */}
       <Modal
         open={modalOpen}
         title={editId ? "Edit Router MikroTik" : "Tambah Router MikroTik"}
@@ -736,7 +736,7 @@ export default function RoutersPage() {
         </form>
       </Modal>
 
-      {/* Modal Generator Script MikroTik 2 Kolom ala RLRadius */}
+      {/* Modal Generator Script MikroTik 2 Kolom */}
       <Modal
         open={scriptOpen}
         title={`Script RouterOS — ${scriptRouter?.name || ""}`}

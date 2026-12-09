@@ -380,7 +380,7 @@ export default function AdminPage() {
         <form onSubmit={handleCreateRole} className="space-y-4">
           <Input
             label="Nama Role"
-            placeholder="NOC / Teknisi Lapangan"
+            placeholder="Teknisi Lapangan"
             value={roleForm.name}
             onChange={(e) => setRoleForm({ ...roleForm, name: e.target.value })}
             required

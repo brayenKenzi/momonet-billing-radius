@@ -73,7 +73,7 @@ export default function ToolsPage() {
 
   return (
     <AppShell
-      title="Tools NOC & MikroTik"
+      title="Tools Jaringan & MikroTik"
       subtitle="Kalkulator IP/CIDR, generator Burst Limit, MTU/MSS, Load Balance PCC, dan Address-List MikroTik."
     >
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

@@ -53,7 +53,7 @@ export default function VoucherOnlinePage() {
   return (
     <AppShell
       title="Voucher Online"
-      subtitle="Sesi voucher Hotspot aktif real-time dari radacct FreeRADIUS."
+      subtitle="Pemantauan sesi voucher Hotspot yang sedang aktif secara real-time."
       actions={
         <Button variant="secondary" onClick={load}>
           <RefreshCw className="h-4 w-4" /> Refresh

@@ -15,7 +15,8 @@ import {
   StatusBadge,
   Surface
 } from "@/components/ui/primitives";
-import { apiFetch, fmtDate, fmtRp } from "@/lib/api";
+import { apiFetch, escapeHtml, fmtDate, fmtRp } from "@/lib/api";
+import { usePublicBranding } from "@/components/BrandMark";
 
 interface InvoiceRow {
   id: string;
@@ -42,6 +43,7 @@ interface TripayChannel {
 }
 
 export default function InvoiceUnpaidPage() {
+  const branding = usePublicBranding();
   const [rows, setRows] = useState<InvoiceRow[]>([]);
   const [subs, setSubs] = useState<Array<{ id: string; username: string; customer: { name: string }; profile: { price: number } }>>([]);
   const [channels, setChannels] = useState<TripayChannel[]>([]);
@@ -177,21 +179,25 @@ export default function InvoiceUnpaidPage() {
   };
 
   const handleRemindWa = async (row: InvoiceRow) => {
-    await apiFetch(`/api/invoices/${row.id}/remind-wa`, { method: "POST" });
-    setNotice({ type: "success", message: `Tagihan WA untuk ${row.subscription.customer.name} masuk antrean Fonnte.` });
+    try {
+      await apiFetch(`/api/invoices/${row.id}/remind-wa`, { method: "POST" });
+      setNotice({ type: "success", message: `Tagihan WA untuk ${row.subscription.customer.name} masuk antrean Fonnte.` });
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal kirim pengingat WhatsApp" });
+    }
   };
 
   const handlePrint = (inv: InvoiceRow) => {
     const w = window.open("", "_blank", "width=600,height=650");
     if (!w) return;
     w.document.write(`<html><body style="font-family:sans-serif;padding:24px;">
-      <h2>TAGIHAN INTERNET — MOMO NETWORK</h2><hr/>
-      <p><b>No. Invoice:</b> ${inv.invoiceNumber}</p>
-      <p><b>Pelanggan:</b> ${inv.subscription.customer.name} (${inv.subscription.serviceNumber})</p>
-      <p><b>Paket:</b> ${inv.subscription.profile.name}</p>
-      <p><b>Jatuh Tempo:</b> ${fmtDate(inv.dueDate)}</p>
-      <p><b>Subtotal:</b> ${fmtRp(inv.subtotal)} | <b>Diskon:</b> ${fmtRp(inv.discount)} | <b>PPN:</b> ${fmtRp(inv.ppnAmount)}</p>
-      <h3>Total Tagihan: ${fmtRp(inv.totalAmount)} (${inv.status})</h3>
+      <h2>TAGIHAN INTERNET — ${escapeHtml(branding.companyName)}</h2><hr/>
+      <p><b>No. Invoice:</b> ${escapeHtml(inv.invoiceNumber)}</p>
+      <p><b>Pelanggan:</b> ${escapeHtml(inv.subscription.customer.name)} (${escapeHtml(inv.subscription.serviceNumber)})</p>
+      <p><b>Paket:</b> ${escapeHtml(inv.subscription.profile.name)}</p>
+      <p><b>Jatuh Tempo:</b> ${escapeHtml(fmtDate(inv.dueDate))}</p>
+      <p><b>Subtotal:</b> ${escapeHtml(fmtRp(inv.subtotal))} | <b>Diskon:</b> ${escapeHtml(fmtRp(inv.discount))} | <b>PPN:</b> ${escapeHtml(fmtRp(inv.ppnAmount))}</p>
+      <h3>Total Tagihan: ${escapeHtml(fmtRp(inv.totalAmount))} (${escapeHtml(inv.status)})</h3>
       <script>window.print();</script></body></html>`);
     w.document.close();
   };

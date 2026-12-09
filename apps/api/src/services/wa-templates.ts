@@ -16,7 +16,7 @@ export interface WaTemplateDefinition {
   defaultBody: string;
 }
 
-export const RLRADIUS_WA_TEMPLATES: readonly WaTemplateDefinition[] = [
+export const DEFAULT_WA_TEMPLATES: readonly WaTemplateDefinition[] = [
   {
     triggerType: "REGISTRASI",
     order: 1,
@@ -244,7 +244,7 @@ Terima kasih`
 ];
 
 export const WA_TEMPLATE_META_BY_TRIGGER: Record<WaTriggerTypeKey, WaTemplateDefinition> =
-  Object.fromEntries(RLRADIUS_WA_TEMPLATES.map((tpl) => [tpl.triggerType, tpl])) as Record<
+  Object.fromEntries(DEFAULT_WA_TEMPLATES.map((tpl) => [tpl.triggerType, tpl])) as Record<
     WaTriggerTypeKey,
     WaTemplateDefinition
   >;

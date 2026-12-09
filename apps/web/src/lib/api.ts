@@ -49,6 +49,15 @@ export function fmtDate(iso: string | Date | null | undefined): string {
   });
 }
 
+export function escapeHtml(raw: string | null | undefined): string {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function fmtDateTime(iso: string | Date | null | undefined): string {
   if (!iso) return "-";
   return new Date(iso).toLocaleString("id-ID", {

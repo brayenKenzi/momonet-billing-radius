@@ -40,6 +40,8 @@ async function bootstrap() {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Frame-Options", "DENY");
     reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
+    reply.header("X-XSS-Protection", "0");
     return payload;
   });
 

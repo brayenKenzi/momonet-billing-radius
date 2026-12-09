@@ -76,8 +76,8 @@ export default function LanggananOnlinePage() {
 
   return (
     <AppShell
-      title="Langganan Online (RADIUS Accounting)"
-      subtitle="Sesi PPPoE & DHCP aktif real-time dari tabel radacct FreeRADIUS."
+      title="Langganan Online"
+      subtitle="Pemantauan sesi koneksi PPPoE & DHCP pelanggan yang sedang aktif secara real-time."
       actions={
         <Button variant="secondary" onClick={load}>
           <RefreshCw className="h-4 w-4" /> Sinkronkan

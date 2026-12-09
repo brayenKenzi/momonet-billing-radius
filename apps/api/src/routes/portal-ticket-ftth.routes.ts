@@ -193,7 +193,8 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
         create: { id: "default", ...updateData }
       });
     }
-    const res = await sendTelegramAlert("Tes koneksi Bot Telegram Teknisi MomoNet RADIUS berhasil.");
+    const sys = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+    const res = await sendTelegramAlert(`Tes koneksi Bot Telegram Teknisi ${sys?.companyName || "Billing ISP"} berhasil.`);
     if (!res.ok) return reply.code(400).send({ error: res.error });
     return { ok: true };
   });
@@ -257,7 +258,7 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
       const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=id&limit=6&q=${encodeURIComponent(q)}`;
       const resp = await fetch(url, {
         headers: {
-          "User-Agent": "MomoNetBillingRadius/1.0 (https://billing.brayenkenzi.my.id)",
+          "User-Agent": "IspBillingSystem/1.0",
           "Accept-Language": "id"
         },
         signal: AbortSignal.timeout(5000)
@@ -510,7 +511,7 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
 
     return {
       infoBanner: sys?.portalInfoBanner || "",
-      companyName: sys?.companyName || "MOMO NETWORK",
+      companyName: sys?.companyName || "Billing ISP",
       companySlogan: sys?.companySlogan || "Solusi Internet Cepat & Stabil",
       companyLogoUrl: sys?.companyLogoUrl || null,
       csWhatsapp: sys?.csWhatsapp || "",

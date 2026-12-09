@@ -41,7 +41,8 @@ import {
   StatusBadge,
   Surface
 } from "@/components/ui/primitives";
-import { apiFetch, fmtDate, fmtRp } from "@/lib/api";
+import { apiFetch, escapeHtml, fmtDate, fmtRp } from "@/lib/api";
+import { usePublicBranding } from "@/components/BrandMark";
 
 const MapPickerModal = dynamic(
   () => import("@/components/map/MapPickerModal").then((m) => m.MapPickerModal),
@@ -114,15 +115,6 @@ type BulkActionType =
   | "CHANGE_BILLING_TYPE"
   | "DELETE";
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 function generateStrongSecret(len = 10): string {
   const chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let out = "";
@@ -140,6 +132,7 @@ function sanitizeHttpUrl(ip: string | null | undefined): string | null {
 }
 
 export default function LanggananPage() {
+  const branding = usePublicBranding();
   const [rows, setRows] = useState<SubRow[]>([]);
   const [summary, setSummary] = useState<SubSummary>({
     total: 0,
@@ -156,7 +149,7 @@ export default function LanggananPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
-  // 8 Filter RLRadius
+  // 8 Filter Pelanggan
   const [search, setSearch] = useState("");
   const [profileFilter, setProfileFilter] = useState("ALL");
   const [tierFilter, setTierFilter] = useState("ALL");
@@ -415,7 +408,7 @@ export default function LanggananPage() {
         });
         setNotice({
           type: "success",
-          message: "Data langganan, username, & password diperbarui ke FreeRADIUS."
+          message: "Data langganan, username, & password diperbarui ke sistem autentikasi."
         });
       } else {
         await apiFetch("/api/subscriptions", {
@@ -445,7 +438,7 @@ export default function LanggananPage() {
             note: form.note || null
           })
         });
-        setNotice({ type: "success", message: "Pelanggan didaftarkan & disinkronkan ke FreeRADIUS." });
+        setNotice({ type: "success", message: "Pelanggan didaftarkan & disinkronkan ke sistem autentikasi." });
       }
       setFormOpen(false);
       load();
@@ -509,7 +502,7 @@ export default function LanggananPage() {
     const cardsHtml = list
       .map(
         (row) => `<div style="border:2px dashed #0f172a;padding:12px;margin-bottom:12px;width:320px;font-family:monospace;">
-          <div style="font-size:13px;font-weight:bold;">MOMO NETWORK — STIKER ONT</div><hr/>
+          <div style="font-size:13px;font-weight:bold;">${escapeHtml(branding.companyName)} — STIKER ONT</div><hr/>
           <div>ID Layanan : <b>${escapeHtml(row.serviceNumber)}</b></div>
           <div>Pelanggan  : <b>${escapeHtml(row.customer.name)}</b></div>
           <div>Username   : <b>${escapeHtml(row.username)}</b></div>
@@ -768,7 +761,7 @@ export default function LanggananPage() {
       <div className="space-y-4">
         {notice ? <BannerNotice type={notice.type} message={notice.message} /> : null}
 
-        {/* 4 Summary Cards bergaya RLRadius */}
+        {/* 4 Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {summaryCards.map((card, idx) => {
             const Icon = card.icon;
@@ -800,7 +793,7 @@ export default function LanggananPage() {
           })}
         </div>
 
-        {/* 8 Kontrol Filter RLRadius */}
+        {/* 8 Kontrol Filter */}
         <Surface className="p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Select value={profileFilter} onChange={(e) => setProfileFilter(e.target.value)}>
@@ -1477,7 +1470,7 @@ export default function LanggananPage() {
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
-                a.download = "momonet-secrets.rsc";
+                a.download = "ppp-secrets.rsc";
                 a.click();
                 URL.revokeObjectURL(url);
               }}

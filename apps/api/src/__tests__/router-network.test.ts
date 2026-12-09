@@ -50,7 +50,7 @@ describe("Router IP plan, auto VPN allocation, & RouterOS script generator", () 
     expect(next).toBe("172.31.192.12");
   });
 
-  it("computes RLRadius Active /20 and Isolir /23 IP pools without overlap", () => {
+  it("computes Active /20 and Isolir /23 IP pools without overlap", () => {
     const plan = computeRouterIpPlan("10.200.192.1/20");
     expect(plan.activeNetworkCidr).toBe("10.200.192.0/20");
     expect(plan.activeGateway).toBe("10.200.192.1");

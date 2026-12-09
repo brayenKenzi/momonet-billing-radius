@@ -4,13 +4,27 @@ import { ALL_PERMISSIONS, waConfigSchema, waSendSchema } from "@momonet/shared";
 import { prisma } from "../lib/db";
 import { encryptSecret, hashPassword } from "../lib/crypto";
 import { requireAuth, requirePermission } from "../lib/auth";
+import { createRateLimiter } from "../lib/rate-limit";
 import { createAndEnqueueWaLog } from "../services/fonnte.service";
 import {
-  RLRADIUS_WA_TEMPLATES,
+  DEFAULT_WA_TEMPLATES,
   WA_TEMPLATE_META_BY_TRIGGER,
   type WaTriggerTypeKey
 } from "../services/wa-templates";
 import { enqueueWhatsappMessage } from "../lib/queues";
+
+export function maskCustomerName(fullName: string): string {
+  return fullName
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => {
+      if (word.length <= 2) return `${word[0] || "*"}*`;
+      if (word.length <= 4) return `${word[0]}${"*".repeat(word.length - 2)}${word[word.length - 1]}`;
+      return `${word.slice(0, 2)}${"*".repeat(word.length - 3)}${word.slice(-1)}`;
+    })
+    .join(" ");
+}
 
 const DEFAULT_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <rect width="64" height="64" rx="16" fill="#0d9488"/>
@@ -106,7 +120,14 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get("/api/public/isolir-info", async (request) => {
+  app.get(
+    "/api/public/isolir-info",
+    {
+      preHandler: [
+        createRateLimiter({ keyPrefix: "isolir_lookup", maxRequests: 15, windowSeconds: 300 })
+      ]
+    },
+    async (request, reply) => {
     const q = (request.query || {}) as { identifier?: string };
     const s = await prisma.systemSetting.upsert({
       where: { id: "default" },
@@ -125,12 +146,16 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     if (!idf) {
       return { ...base, lookup: null };
     }
+    if (idf.length < 4 || idf.length > 64) {
+      return reply.code(400).send({ error: "Nomor layanan atau WhatsApp minimal 4 karakter" });
+    }
+    const digitsOnly = idf.replace(/[^0-9]/g, "");
     const sub = await prisma.subscription.findFirst({
       where: {
         OR: [
           { serviceNumber: idf },
           { username: idf },
-          { customer: { phone: { contains: idf.slice(-8) } } }
+          ...(digitsOnly.length >= 8 ? [{ customer: { phone: { endsWith: digitsOnly.slice(-8) } } }] : [])
         ]
       },
       include: {
@@ -150,7 +175,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       ...base,
       lookup: {
         serviceNumber: sub.serviceNumber,
-        customerName: sub.customer.name,
+        customerName: maskCustomerName(sub.customer.name),
         packageName: sub.profile.name,
         status: sub.status,
         unpaidInvoices: sub.invoices.map((inv) => ({
@@ -222,7 +247,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
   app.get("/api/whatsapp/templates", { preHandler: [requirePermission("whatsapp.view")] }, async () => {
     let existing = await prisma.waTemplate.findMany();
     const existingSet = new Set(existing.map((row) => row.triggerType));
-    const missing = RLRADIUS_WA_TEMPLATES.filter((tpl) => !existingSet.has(tpl.triggerType));
+    const missing = DEFAULT_WA_TEMPLATES.filter((tpl) => !existingSet.has(tpl.triggerType));
     if (missing.length > 0) {
       await Promise.all(
         missing.map((tpl) =>
@@ -281,7 +306,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
 
   app.post("/api/whatsapp/templates/reset-all", { preHandler: [requirePermission("whatsapp.config")] }, async () => {
     await prisma.$transaction(
-      RLRADIUS_WA_TEMPLATES.map((tpl) =>
+      DEFAULT_WA_TEMPLATES.map((tpl) =>
         prisma.waTemplate.upsert({
           where: { triggerType: tpl.triggerType },
           update: {
@@ -300,7 +325,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
         })
       )
     );
-    return { ok: true, count: RLRADIUS_WA_TEMPLATES.length };
+    return { ok: true, count: DEFAULT_WA_TEMPLATES.length };
   });
 
   app.put("/api/whatsapp/templates/:id", { preHandler: [requirePermission("whatsapp.config")] }, async (request) => {

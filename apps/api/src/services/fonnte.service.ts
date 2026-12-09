@@ -160,7 +160,7 @@ export function buildInvoiceVariables(params: {
   const channelLabel = params.channel || "Pembayaran Online";
 
   return {
-    // RLRadius standard placeholders
+    // Placeholder standar notifikasi WhatsApp
     invoice: params.invoiceNumber,
     nama_pelanggan: params.customerName,
     nolayanan: params.serviceNumber,
@@ -280,7 +280,7 @@ export function buildVoucherVariables(params: {
   return {
     kode_voucher: params.voucherCode,
     profile: params.packageName,
-    porfile: params.packageName, // RLRadius UI compatibility alias
+    porfile: params.packageName, // Alias kompatibilitas template lama
     paket: params.packageName,
     harga_jual: formattedPrice,
     masa_aktif: params.validityLabel,

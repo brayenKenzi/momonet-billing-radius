@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { DEFAULT_ROLES } from "@momonet/shared";
 import { Pool } from "pg";
 import { hashPassword } from "../src/lib/crypto";
-import { RLRADIUS_WA_TEMPLATES } from "../src/services/wa-templates";
+import { DEFAULT_WA_TEMPLATES } from "../src/services/wa-templates";
 
 const prisma = new PrismaClient();
 
@@ -88,7 +88,7 @@ async function main() {
     create: { name: "Pusat", description: "Wilayah utama operasional" }
   });
 
-  for (const tpl of RLRADIUS_WA_TEMPLATES) {
+  for (const tpl of DEFAULT_WA_TEMPLATES) {
     await prisma.waTemplate.upsert({
       where: { triggerType: tpl.triggerType },
       update: { title: tpl.title, defaultBody: tpl.defaultBody },

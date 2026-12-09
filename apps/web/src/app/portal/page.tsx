@@ -348,7 +348,7 @@ export default function PortalPelangganPage() {
         `/api/rest/v1/client/tagihan/${invoiceId}/pay`,
         { method: "POST", body: JSON.stringify({ channelCode }) }
       );
-      if (tx.checkoutUrl) window.open(tx.checkoutUrl, "_blank");
+      if (tx.checkoutUrl) window.open(tx.checkoutUrl, "_blank", "noopener,noreferrer");
       setNotice({
         type: "success",
         message: `Kode Pembayaran Tripay Tagihan: ${tx.payCode || "Buka tab checkout"}`
@@ -370,7 +370,7 @@ export default function PortalPelangganPage() {
           channelCode: topupChannel
         })
       });
-      if (tx.checkoutUrl) window.open(tx.checkoutUrl, "_blank");
+      if (tx.checkoutUrl) window.open(tx.checkoutUrl, "_blank", "noopener,noreferrer");
       setNotice({
         type: "success",
         message: `Invoice Top-Up Saldo ${fmtRp(tx.amount)} dibuat! Kode Bayar: ${tx.payCode || tx.externalRef}`
@@ -649,7 +649,7 @@ export default function PortalPelangganPage() {
         <main className="mx-auto w-full max-w-5xl space-y-5 p-4 md:p-8">
           {notice ? <BannerNotice type={notice.type} message={notice.message} /> : null}
 
-          {/* Header Back Pill untuk sub-halaman (mirip RLRadius) */}
+          {/* Header Back Pill untuk sub-halaman */}
           {activeTab !== "dashboard" ? (
             <button
               type="button"
@@ -710,7 +710,7 @@ export default function PortalPelangganPage() {
                 </Button>
               </div>
 
-              {/* Quick Action Grid (4 Tombol Inti ala RLRadius) */}
+              {/* Quick Action Grid */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <button
                   type="button"
@@ -1452,7 +1452,7 @@ export default function PortalPelangganPage() {
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar (App-Like seperti RLRadius) */}
+      {/* Mobile Fixed Bottom Navigation Bar */}
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-slate-200 bg-white/95 px-1 backdrop-blur md:hidden dark:border-slate-800 dark:bg-slate-900/95">
         {navTabs.map((item) => {
           const Icon = item.icon;
@@ -1473,7 +1473,7 @@ export default function PortalPelangganPage() {
         })}
       </nav>
 
-      {/* Modal Detail Layanan (9 Parameter seperti RLRadius) */}
+      {/* Modal Detail Layanan */}
       <Modal
         open={!!detailSub}
         title={`Rincian Layanan — ${detailSub?.serviceNumber || ""}`}

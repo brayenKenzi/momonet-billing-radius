@@ -139,10 +139,13 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       }
     });
 
+    const isHttps =
+      request.protocol === "https" || request.headers["x-forwarded-proto"] === "https";
     reply.setCookie("br_token", token, {
       path: "/",
       httpOnly: true,
       sameSite: "lax",
+      secure: isHttps,
       maxAge: 7 * 86400
     });
 
@@ -718,7 +721,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       orderBy: { serviceNumber: "desc" }
     });
     const lines = [
-      `# Export Secret PPPoE/Hotspot MomoNet RADIUS (${rows.length} akun)`,
+      `# Export Secret PPPoE/Hotspot (${rows.length} akun)`,
       ...rows.map((r) =>
         formatMikrotikSecretLine({
           username: r.username,

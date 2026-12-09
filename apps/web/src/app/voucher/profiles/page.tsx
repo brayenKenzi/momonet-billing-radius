@@ -83,7 +83,7 @@ export default function VoucherProfilesPage() {
         })
       });
       setOpen(false);
-      setNotice({ type: "success", message: "Profile voucher disimpan & disinkronkan ke FreeRADIUS." });
+      setNotice({ type: "success", message: "Profile voucher disimpan & disinkronkan." });
       load();
     } catch (err) {
       setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal simpan" });

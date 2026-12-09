@@ -94,22 +94,26 @@ export default function VoucherTemplatePage() {
   };
 
   const sanitizePreview = (html: string) =>
-    html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/\son[a-z]+\s*=\s*(['"]).*?\1/gi, "");
+    html
+      .replace(/<(script|iframe|object|embed|svg)[\s\S]*?<\/\1>/gi, "")
+      .replace(/<(script|iframe|object|embed|svg)[^>]*>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/(javascript:|vbscript:|data:text\/html)/gi, "");
 
   const previewSample = current
     ? sanitizePreview(
-        `${current.headerHtml}${current.rowHtml
-          .split("#hsname#").join("MOMO HOTSPOT")
+        `<!doctype html><html><body style="margin:0;padding:12px;font-family:sans-serif;background:#f8fafc;color:#0f172a;">${current.headerHtml}${current.rowHtml
+          .split("#hsname#").join("WIFI HOTSPOT")
           .split("#harga#").join("Rp 5.000")
           .split("#profile#").join("Voucher 12 Jam")
           .split("#durasi#").join("12 Jam")
-          .split("#username#").join("MN94K2")
-          .split("#password#").join("MN94K2")
-          .split("#kode#").join("MN94K2")
+          .split("#username#").join("VC94K2")
+          .split("#password#").join("VC94K2")
+          .split("#kode#").join("VC94K2")
           .split("#mitra#").join("Agen Pusat")
           .split("#outlet#").join("Konter A")
           .split("#printdate#").join("09/12/2026")
-          .split("#dns#").join("hotspot.momonet.id")}${current.footerHtml}`
+          .split("#dns#").join("hotspot.isp.local")}${current.footerHtml}</body></html>`
       )
     : "";
 
@@ -155,7 +159,12 @@ export default function VoucherTemplatePage() {
 
             <Surface className="space-y-3 p-5">
               <h2 className="text-sm font-semibold">Live Preview</h2>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-slate-900" dangerouslySetInnerHTML={{ __html: previewSample }} />
+              <iframe
+                sandbox=""
+                title="Pratinjau Template Voucher"
+                srcDoc={previewSample}
+                className="min-h-[240px] w-full rounded-xl border border-slate-200 bg-slate-50"
+              />
               <div className="rounded-xl bg-slate-50 p-3 font-mono text-[11px] text-slate-600 dark:bg-slate-950 dark:text-slate-400">
                 Placeholder: #username#, #password#, #kode#, #profile#, #harga#, #aktif#, #durasi#, #kuota#, #dns#, #hsname#, #mitra#, #outlet#, #printdate#, #csphone#
               </div>

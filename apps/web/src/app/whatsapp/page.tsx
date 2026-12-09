@@ -57,7 +57,7 @@ interface WaConfigData {
   hasFonnteToken: boolean;
 }
 
-const RLRADIUS_EMOJIS = [
+const WA_EMOJIS = [
   "😊", "😁", "🤩", "😃", "😄", "😅", "😂", "🤣", "🙂", "😉", "😍", "🥰", "😘", "😎", "🤗", "🤔",
   "😐", "😢", "😭", "😡", "🙄", "🙏", "👏", "👍", "👎", "👌", "✌️", "🤝", "👋", "💪", "✅", "❎",
   "✔️", "❌", "☑️", "⚠️", "❗", "❓", "‼️", "💯", "📌", "💰", "💵", "💳", "🧾", "💸", "📱", "📞",
@@ -314,7 +314,7 @@ export default function WhatsappPage() {
       setNotice({
         type: "success",
         message: resetDefault
-          ? `Template ${tpl.title} dikembalikan ke standar RLRadius.`
+          ? `Template ${tpl.title} dikembalikan ke format default.`
           : `Template ${tpl.title} berhasil disimpan.`
       });
       load();
@@ -362,11 +362,11 @@ export default function WhatsappPage() {
   };
 
   const handleResetAllTemplates = async () => {
-    if (!confirm("Kembalikan seluruh 8 template WhatsApp ke isi standar RLRadius?")) return;
+    if (!confirm("Kembalikan seluruh 8 template WhatsApp ke format default?")) return;
     setSavingAll(true);
     try {
       await apiFetch("/api/whatsapp/templates/reset-all", { method: "POST" });
-      setNotice({ type: "success", message: "Seluruh 8 template dikembalikan ke standar RLRadius." });
+      setNotice({ type: "success", message: "Seluruh 8 template dikembalikan ke format default." });
       load();
     } catch (err) {
       setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal reset template" });
@@ -392,7 +392,7 @@ export default function WhatsappPage() {
     load();
   };
 
-  const displayedEmojis = showAllEmojis ? RLRADIUS_EMOJIS : RLRADIUS_EMOJIS.slice(0, 28);
+  const displayedEmojis = showAllEmojis ? WA_EMOJIS : WA_EMOJIS.slice(0, 28);
 
   return (
     <AppShell
@@ -421,7 +421,7 @@ export default function WhatsappPage() {
               Log Pengiriman ({logs.length})
             </Button>
             <Button variant={tab === "templates" ? "primary" : "secondary"} onClick={() => setTab("templates")}>
-              8 Template Pesan RLRadius
+              8 Template Pesan Otomatis
             </Button>
           </div>
           <div className="flex items-center gap-2">
@@ -523,7 +523,7 @@ export default function WhatsappPage() {
           </Surface>
         ) : (
           <div className="space-y-4">
-            {/* Helper Format & Emoji ala RLRadius */}
+            {/* Helper Format & Emoji */}
             <Surface className="p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -561,7 +561,7 @@ export default function WhatsappPage() {
                     onClick={() => setShowAllEmojis((v) => !v)}
                     className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
                   >
-                    <Smile className="h-3.5 w-3.5" /> {showAllEmojis ? "Ringkas Emoji" : `Semua Emoji (${RLRADIUS_EMOJIS.length})`}
+                    <Smile className="h-3.5 w-3.5" /> {showAllEmojis ? "Ringkas Emoji" : `Semua Emoji (${WA_EMOJIS.length})`}
                   </button>
                 </div>
               </div>
@@ -580,7 +580,7 @@ export default function WhatsappPage() {
               </div>
             </Surface>
 
-            {/* 8 Accordion Template RLRadius */}
+            {/* 8 Accordion Template Pesan */}
             <div className="space-y-3">
               {templates.map((tpl, index) => {
                 const isOpen = expandedId === tpl.id;
@@ -709,11 +709,11 @@ export default function WhatsappPage() {
 
             <Surface className="flex flex-wrap items-center justify-between gap-3 p-4">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Seluruh 8 format template dan variabel telah diselaraskan dengan standar RLRadius.
+                Sesuaikan teks notifikasi otomatis atau kembalikan ke format standar sistem.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" disabled={savingAll} onClick={handleResetAllTemplates}>
-                  <RotateCcw className="h-4 w-4" /> Reset Semua ke Default RLRadius
+                  <RotateCcw className="h-4 w-4" /> Reset Semua ke Default
                 </Button>
                 <Button disabled={savingAll} onClick={handleSaveAllTemplates}>
                   <CheckCircle2 className="h-4 w-4" /> {savingAll ? "Menyimpan..." : "Simpan Semua Template"}

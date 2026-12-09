@@ -129,10 +129,10 @@ export default function ProfilesPage() {
     try {
       if (editId) {
         await apiFetch(`/api/profiles/${editId}`, { method: "PUT", body: JSON.stringify(payload) });
-        setNotice({ type: "success", message: "Profile langganan diperbarui & disinkronkan ke FreeRADIUS." });
+        setNotice({ type: "success", message: "Profile langganan diperbarui & disinkronkan." });
       } else {
         await apiFetch("/api/profiles", { method: "POST", body: JSON.stringify(payload) });
-        setNotice({ type: "success", message: "Profile langganan disimpan & disinkronkan ke FreeRADIUS." });
+        setNotice({ type: "success", message: "Profile langganan disimpan & disinkronkan." });
       }
       setOpen(false);
       load();
@@ -161,7 +161,7 @@ export default function ProfilesPage() {
   return (
     <AppShell
       title="Profile Langganan"
-      subtitle="Atur paket kecepatan, grup FreeRADIUS, IP Pool, tipe layanan, dan harga bulanan."
+      subtitle="Atur paket kecepatan, grup bandwidth, IP Pool, tipe layanan, dan harga bulanan."
       actions={
         <Button onClick={openAdd}>
           <Plus className="h-4 w-4" /> Tambah Profile

@@ -11,7 +11,8 @@ import {
   StatusBadge,
   Surface
 } from "@/components/ui/primitives";
-import { apiFetch, fmtDateTime, fmtRp } from "@/lib/api";
+import { escapeHtml, apiFetch, fmtDateTime, fmtRp } from "@/lib/api";
+import { usePublicBranding } from "@/components/BrandMark";
 
 interface PaidRow {
   id: string;
@@ -29,6 +30,7 @@ interface PaidRow {
 }
 
 export default function InvoicePaidPage() {
+  const branding = usePublicBranding();
   const [rows, setRows] = useState<PaidRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,14 +56,14 @@ export default function InvoicePaidPage() {
     if (!w) return;
     w.document.write(`<html><body style="font-family:sans-serif;padding:24px;border:2px solid #0d9488;">
       <h2 style="margin:0;color:#0d9488;">KUITANSI PEMBAYARAN LUNAS</h2>
-      <p style="margin:4px 0 16px;color:#64748b;">MOMO NETWORK</p><hr/>
-      <p><b>No. Invoice:</b> ${r.invoiceNumber}</p>
-      <p><b>Pelanggan:</b> ${r.subscription.customer.name} (${r.subscription.serviceNumber})</p>
-      <p><b>Paket Layanan:</b> ${r.subscription.profile.name}</p>
-      <p><b>Tgl Lunas:</b> ${fmtDateTime(r.paidAt)}</p>
-      <p><b>Metode:</b> ${r.paymentChannel || r.paymentMethod || "LUNAS"}</p>
-      <h2 style="color:#059669;">TOTAL DIBAYAR: ${fmtRp(r.totalAmount)}</h2>
-      <p style="margin-top:32px;font-size:12px;">Penerima: ${r.paidByAdmin || "Admin"}</p>
+      <p style="margin:4px 0 16px;color:#64748b;">${escapeHtml(branding.companyName)}</p><hr/>
+      <p><b>No. Invoice:</b> ${escapeHtml(r.invoiceNumber)}</p>
+      <p><b>Pelanggan:</b> ${escapeHtml(r.subscription.customer.name)} (${escapeHtml(r.subscription.serviceNumber)})</p>
+      <p><b>Paket Layanan:</b> ${escapeHtml(r.subscription.profile.name)}</p>
+      <p><b>Tgl Lunas:</b> ${escapeHtml(fmtDateTime(r.paidAt))}</p>
+      <p><b>Metode:</b> ${escapeHtml(r.paymentChannel || r.paymentMethod || "LUNAS")}</p>
+      <h2 style="color:#059669;">TOTAL DIBAYAR: ${escapeHtml(fmtRp(r.totalAmount))}</h2>
+      <p style="margin-top:32px;font-size:12px;">Penerima: ${escapeHtml(r.paidByAdmin || "Admin")}</p>
       <script>window.print();</script></body></html>`);
     w.document.close();
   };

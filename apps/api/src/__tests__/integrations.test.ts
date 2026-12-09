@@ -11,7 +11,7 @@ import {
   buildVoucherVariables,
   renderTemplate
 } from "../services/fonnte.service";
-import { RLRADIUS_WA_TEMPLATES, WA_TEMPLATE_META_BY_TRIGGER } from "../services/wa-templates";
+import { DEFAULT_WA_TEMPLATES, WA_TEMPLATE_META_BY_TRIGGER } from "../services/wa-templates";
 
 describe("Tripay & Fonnte helpers", () => {
   it("creates and validates Tripay HMAC-SHA256 signatures", () => {
@@ -40,8 +40,8 @@ describe("Tripay & Fonnte helpers", () => {
     expect(rendered).toBe("Halo *Budi*, tagihan INV-001 sebesar Rp 150.000. {unknown}");
   });
 
-  it("renders all 8 RLRadius WA templates with zero unresolved placeholders", () => {
-    expect(RLRADIUS_WA_TEMPLATES).toHaveLength(8);
+  it("renders all 8 default WA templates with zero unresolved placeholders", () => {
+    expect(DEFAULT_WA_TEMPLATES).toHaveLength(8);
 
     const regVars = buildRegistrationVariables({
       customerName: "BRAYEN",
@@ -104,12 +104,12 @@ describe("Tripay & Fonnte helpers", () => {
       KIRIM_VOUCHER: vcrVars
     } as const;
 
-    for (const tpl of RLRADIUS_WA_TEMPLATES) {
+    for (const tpl of DEFAULT_WA_TEMPLATES) {
       const rendered = renderTemplate(tpl.defaultBody, varsByTrigger[tpl.triggerType]);
       expect(rendered, `Template ${tpl.triggerType} has leftover placeholder`).not.toMatch(/\{[a-zA-Z0-9_]+\}/);
     }
 
-    // Verify RLRadius typo alias `{porfile}` and legacy aliases also work
+    // Verify typo alias `{porfile}` and legacy aliases also work
     expect(renderTemplate("{porfile} - {harga_jual}", vcrVars)).toBe("Voucher 24 Jam - Rp 5.000");
     expect(renderTemplate("{nama} - {no_invoice}", invVars)).toBe("BRAYEN - INV-202612-001");
     expect(WA_TEMPLATE_META_BY_TRIGGER.KIRIM_VOUCHER.variables).toContain("{kode_voucher}");

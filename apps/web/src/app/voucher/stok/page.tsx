@@ -49,7 +49,7 @@ export default function VoucherStokPage() {
   const [swapRouterId, setSwapRouterId] = useState("");
   const [templateId, setTemplateId] = useState("");
 
-  const [hsCfg, setHsCfg] = useState({ hotspotName: "MOMO HOTSPOT", hotspotDnsName: "hotspot.momonet.id", csWhatsapp: "" });
+  const [hsCfg, setHsCfg] = useState({ hotspotName: "HOTSPOT ISP", hotspotDnsName: "hotspot.isp.local", csWhatsapp: "" });
 
   const [genForm, setGenForm] = useState({
     profileId: "",
@@ -109,7 +109,7 @@ export default function VoucherStokPage() {
         })
       });
       setGenOpen(false);
-      setNotice({ type: "success", message: `Berhasil generate ${res.count} voucher (${res.batch.batchCode}) & sync FreeRADIUS.` });
+      setNotice({ type: "success", message: `Berhasil membuat ${res.count} voucher (${res.batch.batchCode}).` });
       load();
     } catch (err) {
       setNotice({ type: "error", message: err instanceof Error ? err.message : "Generate gagal" });
@@ -165,7 +165,7 @@ export default function VoucherStokPage() {
   return (
     <AppShell
       title="Stok Voucher Hotspot"
-      subtitle="Generate batch voucher otomatis ke FreeRADIUS, kelola setting Hotspot, ganti router, dan cetak."
+      subtitle="Buat stok voucher otomatis, kelola pengaturan Hotspot, pindah router, dan cetak."
       actions={
         <>
           <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)} className="w-44">
@@ -273,7 +273,7 @@ export default function VoucherStokPage() {
           ) : null}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setGenOpen(false)}>Batal</Button>
-            <Button type="submit">Generate & Sync FreeRADIUS</Button>
+            <Button type="submit">Buat &amp; Sinkronkan Voucher</Button>
           </div>
         </form>
       </Modal>

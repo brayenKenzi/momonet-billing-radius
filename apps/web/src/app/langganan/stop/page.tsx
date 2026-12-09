@@ -51,7 +51,7 @@ export default function StopLanggananPage() {
         ) : rows.length === 0 ? (
           <EmptyState
             title="Belum Ada Pelanggan Berhenti"
-            description="Pelanggan yang dihentikan permanen akan diarsipkan di sini dan dinonaktifkan di FreeRADIUS."
+            description="Pelanggan yang dihentikan permanen akan diarsipkan di sini dan dinonaktifkan akses koneksinya."
           />
         ) : (
           <div className="overflow-x-auto">
