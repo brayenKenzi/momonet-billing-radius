@@ -598,10 +598,9 @@ export default function LanggananPage() {
       sub: `${summary.online} sedang online sekarang`,
       filter: "ALL",
       icon: Users,
-      cardClass:
-        "border-sky-200 bg-gradient-to-br from-white via-sky-50/70 to-blue-50 dark:border-sky-500/25 dark:from-slate-900 dark:to-sky-950/40",
-      valClass: "text-sky-700 dark:text-sky-300",
-      iconClass: "bg-sky-500 text-white"
+      cardClass: "border-blue-700 bg-blue-600 text-white hover:bg-blue-700",
+      valClass: "text-white",
+      iconClass: "bg-white/20 text-white"
     },
     {
       label: "PSB BULAN INI",
@@ -609,10 +608,9 @@ export default function LanggananPage() {
       sub: "Pasang baru bulan berjalan",
       filter: "PSB_THIS_MONTH",
       icon: UserPlus,
-      cardClass:
-        "border-emerald-200 bg-gradient-to-br from-white via-emerald-50/70 to-teal-50 dark:border-emerald-500/25 dark:from-slate-900 dark:to-emerald-950/40",
-      valClass: "text-emerald-700 dark:text-emerald-300",
-      iconClass: "bg-emerald-500 text-white"
+      cardClass: "border-emerald-700 bg-emerald-600 text-white hover:bg-emerald-700",
+      valClass: "text-white",
+      iconClass: "bg-white/20 text-white"
     },
     {
       label: "NON AKTIF",
@@ -620,10 +618,9 @@ export default function LanggananPage() {
       sub: "Suspended & berhenti",
       filter: "NON_AKTIF",
       icon: UserX,
-      cardClass:
-        "border-amber-200 bg-gradient-to-br from-white via-amber-50/70 to-orange-50 dark:border-amber-500/25 dark:from-slate-900 dark:to-amber-950/40",
-      valClass: "text-amber-700 dark:text-amber-300",
-      iconClass: "bg-amber-500 text-white"
+      cardClass: "border-amber-700 bg-amber-600 text-white hover:bg-amber-700",
+      valClass: "text-white",
+      iconClass: "bg-white/20 text-white"
     },
     {
       label: "TERISOLIR",
@@ -631,10 +628,9 @@ export default function LanggananPage() {
       sub: "Isolir sistem & manual",
       filter: "ISOLATED",
       icon: UserCheck,
-      cardClass:
-        "border-rose-200 bg-gradient-to-br from-white via-rose-50/70 to-red-50 dark:border-rose-500/25 dark:from-slate-900 dark:to-rose-950/40",
-      valClass: "text-rose-700 dark:text-rose-300",
-      iconClass: "bg-rose-500 text-white"
+      cardClass: "border-rose-700 bg-rose-600 text-white hover:bg-rose-700",
+      valClass: "text-white",
+      iconClass: "bg-white/20 text-white"
     }
   ];
 
@@ -784,17 +780,17 @@ export default function LanggananPage() {
                 onClick={() => setStatusFilter(card.filter)}
                 style={{ animationDelay: `${idx * 50}ms` }}
                 className={`animate-dash-in dash-kpi-card flex items-center justify-between rounded-2xl border p-4 text-left hover:-translate-y-0.5 ${card.cardClass} ${
-                  active ? "ring-2 ring-teal-500/70" : ""
+                  active ? "ring-2 ring-slate-900 ring-offset-2 dark:ring-white dark:ring-offset-slate-950" : ""
                 }`}
               >
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <p className="text-xs font-bold uppercase tracking-wider text-white/85">
                     {card.label}
                   </p>
                   <p className={`tabular-nums mt-1.5 text-2xl font-extrabold ${card.valClass}`}>
                     {card.value}
                   </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{card.sub}</p>
+                  <p className="mt-1 text-xs text-white/80">{card.sub}</p>
                 </div>
                 <div className={`flex h-11 w-11 items-center justify-center rounded-xl shadow-sm ${card.iconClass}`}>
                   <Icon className="h-5 w-5" />
