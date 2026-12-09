@@ -25,6 +25,16 @@ import {
 } from "../services/billing.service";
 import { enqueueCoaDisconnect } from "../lib/queues";
 import { buildRegistrationVariables, queueTriggerNotification } from "../services/fonnte.service";
+import {
+  allocateNextVpnIp,
+  buildVpnUsername,
+  computeRouterIpPlan,
+  generateMikrotikRouterScript,
+  generateRandomCredential,
+  generateStaticRoutingScript,
+  isExternalVpnConnection
+} from "../services/router-network.service";
+import { syncAllRoutersSnmp, syncRouterSnmpById } from "../services/mikrotik-snmp.service";
 
 export function escapeMikrotikString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, " ");
@@ -304,14 +314,43 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     };
   });
 
-  // Router / NAS MikroTik (/servernas)
+  // Router / NAS MikroTik (/routers)
   app.get("/api/routers", { preHandler: [requirePermission("router.view")] }, async () => {
-    const rows = await prisma.nasDevice.findMany({ orderBy: { createdAt: "desc" } });
+    const [rows, sessions] = await Promise.all([
+      prisma.nasDevice.findMany({ orderBy: { createdAt: "desc" } }),
+      listOnlineSessions(500).catch(() => [])
+    ]);
+    const onlineByNasIp = new Map<string, number>();
+    for (const s of sessions as Array<{ nas_ip?: string }>) {
+      const ip = String(s.nas_ip || "").trim();
+      if (!ip) continue;
+      onlineByNasIp.set(ip, (onlineByNasIp.get(ip) || 0) + 1);
+    }
+
     return rows.map((r) => ({
       ...r,
       secretEnc: undefined,
-      secretMasked: "••••••••"
+      vpnPasswordEnc: undefined,
+      secretMasked: "••••••••",
+      hasVpnCredentials: Boolean(r.vpnUsername && r.vpnPasswordEnc),
+      onlineCount: onlineByNasIp.get(r.ipAddress) || 0,
+      ipPlan: computeRouterIpPlan(r.activeCidr)
     }));
+  });
+
+  app.get("/api/routers/ip-plan", { preHandler: [requirePermission("router.view")] }, async (request) => {
+    const q = (request.query || {}) as { cidr?: string };
+    return computeRouterIpPlan(q.cidr || "10.200.192.1/20");
+  });
+
+  app.get("/api/routers/static-routing-script", { preHandler: [requirePermission("router.script")] }, async (request) => {
+    const q = (request.query || {}) as { gateway?: string };
+    const vpnHost = process.env.VPN_PUBLIC_HOST || "billing.brayenkenzi.my.id";
+    return { script: generateStaticRoutingScript(q.gateway || "192.168.1.1", vpnHost) };
+  });
+
+  app.post("/api/routers/snmp-sync-all", { preHandler: [requirePermission("router.view")] }, async () => {
+    return syncAllRoutersSnmp();
   });
 
   app.post("/api/routers", { preHandler: [requirePermission("router.create")] }, async (request, reply) => {
@@ -320,16 +359,41 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data router tidak valid" });
     }
     const d = parsed.data;
-    const plainSecret = d.secret || "momonet_radius_secret";
+    const isExternal = isExternalVpnConnection(d.connectionType);
+    const existingRows = await prisma.nasDevice.findMany({ select: { ipAddress: true } });
+    const existingIps = existingRows.map((r) => r.ipAddress);
+
+    let resolvedIp = (d.ipAddress || "").trim();
+    if (!resolvedIp) {
+      if (!isExternal) {
+        return reply.code(400).send({ error: "IP Address NAS wajib diisi untuk router LAN / IP Public" });
+      }
+      resolvedIp = allocateNextVpnIp(existingIps);
+    }
+
+    const plainSecret = (d.secret || "").trim() || generateRandomCredential(16);
+    const vpnUsername = isExternal ? buildVpnUsername(d.name) : null;
+    const vpnPasswordPlain = isExternal ? generateRandomCredential(14) : null;
+    const vpnProtocol = isExternal
+      ? d.vpnProtocol || (d.connectionType === "L2TP" ? "L2TP" : d.connectionType === "SSTP" ? "SSTP" : "OVPN")
+      : null;
+
     const created = await prisma.nasDevice.create({
       data: {
         name: d.name,
         connectionType: d.connectionType,
-        ipAddress: d.ipAddress,
+        ipAddress: resolvedIp,
         secretEnc: encryptSecret(plainSecret),
         coaPort: d.coaPort,
         routerOsVersion: d.routerOsVersion,
-        snmpCommunity: d.snmpCommunity || null,
+        snmpCommunity: (d.snmpCommunity || "").trim() || "public",
+        snmpPort: d.snmpPort,
+        vpnUsername,
+        vpnPasswordEnc: vpnPasswordPlain ? encryptSecret(vpnPasswordPlain) : null,
+        vpnProtocol,
+        activeCidr: d.activeCidr || "10.200.192.1/20",
+        isolirAction: d.isolirAction || "WEBPROXY",
+        natMode: d.natMode || "MASQUERADE",
         isActive: d.isActive,
         description: d.description || null
       }
@@ -348,31 +412,94 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         actorName: request.authUser?.fullName || "Admin",
         ipAddress: request.ip,
         action: "CREATE_ROUTER",
-        detail: `Tambah NAS MikroTik ${created.name} (${created.ipAddress})`
+        detail: `Tambah NAS MikroTik ${created.name} (${created.ipAddress}, ${created.connectionType})`
       }
     });
 
-    return reply.code(201).send({ ...created, secretEnc: undefined, secretMasked: "••••••••" });
+    return reply.code(201).send({
+      ...created,
+      secretEnc: undefined,
+      vpnPasswordEnc: undefined,
+      secretMasked: "••••••••",
+      hasVpnCredentials: Boolean(created.vpnUsername && created.vpnPasswordEnc),
+      ipPlan: computeRouterIpPlan(created.activeCidr)
+    });
   });
 
   app.get("/api/routers/:id/script", { preHandler: [requirePermission("router.script")] }, async (request, reply) => {
     const { id } = request.params as { id: string };
+    const q = (request.query || {}) as {
+      routeros?: string;
+      nat?: string;
+      service?: string;
+      vpn?: string;
+      isolir?: string;
+      cidr?: string;
+    };
     const nas = await prisma.nasDevice.findUnique({ where: { id } });
     if (!nas) return reply.code(404).send({ error: "Router tidak ditemukan" });
+
     const secret = decryptSecret(nas.secretEnc);
+    const vpnPassword = nas.vpnPasswordEnc ? decryptSecret(nas.vpnPasswordEnc) : null;
     const radiusServerIp = process.env.RADIUS_PUBLIC_OR_VPN_IP || "10.10.10.7";
+    const vpnServerIp = process.env.VPN_GATEWAY_IP || "172.31.192.1";
+    const vpnHost = process.env.VPN_PUBLIC_HOST || "billing.brayenkenzi.my.id";
+    const billingPublicUrl = process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id";
 
-    const script = [
-      `# Konfigurasi MikroTik ${nas.routerOsVersion.toUpperCase()} untuk ${nas.name}`,
-      `/radius add service=ppp,hotspot address=${radiusServerIp} secret="${secret}" timeout=3000ms`,
-      `/radius incoming set accept=yes port=${nas.coaPort}`,
-      `/ppp aaa set use-radius=yes accounting=yes interim-update=00:05:00`,
-      `/ip hotspot profile set [find] use-radius=yes radius-accounting=yes radius-interim-update=00:05:00`,
-      `/ip firewall filter add chain=forward src-address-list=ISOLIR action=drop comment="Blokir trafik pelanggan terisolir"`,
-      `/ip firewall nat add chain=dstnat protocol=tcp dst-port=80,443 src-address-list=ISOLIR action=redirect to-ports=8080 comment="Redirect halaman isolir (opsional)"`
-    ].join("\n");
+    const generated = generateMikrotikRouterScript({
+      routerName: nas.name,
+      nasIp: nas.ipAddress,
+      connectionType: nas.connectionType,
+      routerOsVersion: q.routeros || nas.routerOsVersion,
+      radiusSecret: secret,
+      coaPort: nas.coaPort,
+      snmpCommunity: nas.snmpCommunity || "public",
+      radiusServerIp,
+      vpnServerIp,
+      vpnHost,
+      vpnProtocol: q.vpn || nas.vpnProtocol,
+      vpnUsername: nas.vpnUsername,
+      vpnPassword,
+      activeCidr: q.cidr || nas.activeCidr,
+      isolirAction: q.isolir || nas.isolirAction,
+      natMode: q.nat || nas.natMode,
+      service: q.service || "PPPOE_HOTSPOT",
+      billingPublicUrl
+    });
 
-    return { router: nas.name, script };
+    return {
+      router: nas.name,
+      nasIp: nas.ipAddress,
+      connectionType: nas.connectionType,
+      script: generated.script,
+      ipPlan: generated.ipPlan
+    };
+  });
+
+  app.post("/api/routers/:id/snmp", { preHandler: [requirePermission("router.view")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const q = (request.query || {}) as { detail?: string };
+    const nas = await prisma.nasDevice.findUnique({ where: { id } });
+    if (!nas) return reply.code(404).send({ error: "Router tidak ditemukan" });
+    const detail = await syncRouterSnmpById(id, q.detail === "1");
+    const updated = await prisma.nasDevice.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        ipAddress: true,
+        snmpStatus: true,
+        snmpIdentity: true,
+        snmpModel: true,
+        snmpRosVersion: true,
+        snmpCpuLoad: true,
+        snmpMemUsedPct: true,
+        snmpUptime: true,
+        snmpActivePppoe: true,
+        snmpLastCheckedAt: true
+      }
+    });
+    return { router: updated, detail };
   });
 
   app.put("/api/routers/:id", { preHandler: [requirePermission("router.update")] }, async (request, reply) => {
@@ -385,16 +512,40 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     if (!existing) return reply.code(404).send({ error: "Router tidak ditemukan" });
 
     const d = parsed.data;
+    const nextConn = d.connectionType ?? existing.connectionType;
+    const isExternal = isExternalVpnConnection(nextConn);
+
+    let nextIp = d.ipAddress !== undefined ? (d.ipAddress || "").trim() : existing.ipAddress;
+    if (!nextIp && isExternal) {
+      const others = await prisma.nasDevice.findMany({ where: { id: { not: id } }, select: { ipAddress: true } });
+      nextIp = allocateNextVpnIp(others.map((o) => o.ipAddress));
+    }
+    if (!nextIp) {
+      return reply.code(400).send({ error: "IP Address NAS tidak boleh kosong" });
+    }
+
+    const needVpnCreds = isExternal && (!existing.vpnUsername || !existing.vpnPasswordEnc);
     const updated = await prisma.nasDevice.update({
       where: { id },
       data: {
         ...(d.name !== undefined ? { name: d.name } : {}),
         ...(d.connectionType !== undefined ? { connectionType: d.connectionType } : {}),
-        ...(d.ipAddress !== undefined ? { ipAddress: d.ipAddress } : {}),
+        ipAddress: nextIp,
         ...(d.secret && d.secret.trim() ? { secretEnc: encryptSecret(d.secret.trim()) } : {}),
         ...(d.coaPort !== undefined ? { coaPort: d.coaPort } : {}),
         ...(d.routerOsVersion !== undefined ? { routerOsVersion: d.routerOsVersion } : {}),
         ...(d.snmpCommunity !== undefined ? { snmpCommunity: d.snmpCommunity } : {}),
+        ...(d.snmpPort !== undefined ? { snmpPort: d.snmpPort } : {}),
+        ...(d.vpnProtocol !== undefined ? { vpnProtocol: d.vpnProtocol } : {}),
+        ...(d.activeCidr !== undefined ? { activeCidr: d.activeCidr } : {}),
+        ...(d.isolirAction !== undefined ? { isolirAction: d.isolirAction } : {}),
+        ...(d.natMode !== undefined ? { natMode: d.natMode } : {}),
+        ...(needVpnCreds
+          ? {
+              vpnUsername: buildVpnUsername(d.name || existing.name),
+              vpnPasswordEnc: encryptSecret(generateRandomCredential(14))
+            }
+          : {}),
         ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
         ...(d.description !== undefined ? { description: d.description } : {})
       }
@@ -410,7 +561,14 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       isActive: updated.isActive
     });
 
-    return { ...updated, secretEnc: undefined, secretMasked: "••••••••" };
+    return {
+      ...updated,
+      secretEnc: undefined,
+      vpnPasswordEnc: undefined,
+      secretMasked: "••••••••",
+      hasVpnCredentials: Boolean(updated.vpnUsername && updated.vpnPasswordEnc),
+      ipPlan: computeRouterIpPlan(updated.activeCidr)
+    };
   });
 
   app.delete("/api/routers/:id", { preHandler: [requirePermission("router.delete")] }, async (request, reply) => {

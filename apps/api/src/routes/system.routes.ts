@@ -106,6 +106,63 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     };
   });
 
+  app.get("/api/public/isolir-info", async (request) => {
+    const q = (request.query || {}) as { identifier?: string };
+    const s = await prisma.systemSetting.upsert({
+      where: { id: "default" },
+      update: {},
+      create: { id: "default" }
+    });
+    const base = {
+      companyName: s.companyName,
+      companySlogan: s.companySlogan,
+      companyLogoUrl: s.companyLogoUrl,
+      csWhatsapp: s.csWhatsapp,
+      companyAddress: s.companyAddress,
+      portalInfoBanner: s.portalInfoBanner
+    };
+    const idf = (q.identifier || "").trim();
+    if (!idf) {
+      return { ...base, lookup: null };
+    }
+    const sub = await prisma.subscription.findFirst({
+      where: {
+        OR: [
+          { serviceNumber: idf },
+          { username: idf },
+          { customer: { phone: { contains: idf.slice(-8) } } }
+        ]
+      },
+      include: {
+        customer: { select: { name: true } },
+        profile: { select: { name: true } },
+        invoices: {
+          where: { status: { in: ["UNPAID", "SUSPENDED"] } },
+          orderBy: { dueDate: "asc" },
+          take: 3
+        }
+      }
+    });
+    if (!sub) {
+      return { ...base, lookup: null, notFound: true };
+    }
+    return {
+      ...base,
+      lookup: {
+        serviceNumber: sub.serviceNumber,
+        customerName: sub.customer.name,
+        packageName: sub.profile.name,
+        status: sub.status,
+        unpaidInvoices: sub.invoices.map((inv) => ({
+          invoiceNumber: inv.invoiceNumber,
+          totalAmount: inv.totalAmount,
+          dueDate: inv.dueDate,
+          status: inv.status
+        }))
+      }
+    };
+  });
+
   app.get("/api/public/favicon", async (_request, reply) => {
     const s = await prisma.systemSetting.findUnique({
       where: { id: "default" },

@@ -6,6 +6,7 @@ import { sendRadiusDisconnect } from "./services/radius-sync.service";
 import { sendViaFonnte } from "./services/fonnte.service";
 import { isolateSubscription } from "./services/billing.service";
 import { getNmsRuntimeConfig, syncNmsDelta } from "./services/nms.service";
+import { syncAllRoutersSnmp } from "./services/mikrotik-snmp.service";
 
 const connection = new IORedis(process.env.REDIS_URL || "redis://127.0.0.1:6379", {
   maxRetriesPerRequest: null
@@ -159,6 +160,17 @@ async function runNmsScheduledSync() {
   }
 }
 
+async function runMikrotikSnmpSync() {
+  try {
+    const res = await syncAllRoutersSnmp();
+    if (res.total > 0) {
+      console.log(`[Worker SNMP] Router MikroTik: ${res.connected}/${res.total} terhubung.`);
+    }
+  } catch (err) {
+    console.error("[Worker SNMP] Gagal polling router:", err);
+  }
+}
+
 coaWorker.on("failed", (job, err) => {
   console.error(`[Worker CoA] Job ${job?.id} gagal:`, err.message);
 });
@@ -170,4 +182,5 @@ waWorker.on("failed", (job, err) => {
 setInterval(runOverdueIsolationSweep, 15 * 60 * 1000);
 setInterval(syncVoucherActivationFromRadacct, 2 * 60 * 1000);
 setInterval(runNmsScheduledSync, 60 * 1000);
-console.log("[Worker] BullMQ CoA/PoD, Fonnte WA, Voucher & NMS Sync Worker aktif.");
+setInterval(runMikrotikSnmpSync, 2 * 60 * 1000);
+console.log("[Worker] BullMQ CoA/PoD, Fonnte WA, Voucher, NMS & SNMP Sync Worker aktif.");

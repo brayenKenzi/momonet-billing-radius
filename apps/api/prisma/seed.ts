@@ -20,9 +20,16 @@ async function seedRadiusDefaults() {
     `);
     await pool.query(`
       INSERT INTO radgroupreply (groupname, attribute, op, value)
-      SELECT 'ISOLIR', 'Mikrotik-Rate-Limit', ':=', '128k/128k'
+      SELECT 'ISOLIR', 'Mikrotik-Rate-Limit', ':=', '512k/512k'
       WHERE NOT EXISTS (
         SELECT 1 FROM radgroupreply WHERE groupname = 'ISOLIR' AND attribute = 'Mikrotik-Rate-Limit'
+      );
+    `);
+    await pool.query(`
+      INSERT INTO radgroupreply (groupname, attribute, op, value)
+      SELECT 'ISOLIR', 'Framed-Pool', ':=', 'POOL_ISOLIR'
+      WHERE NOT EXISTS (
+        SELECT 1 FROM radgroupreply WHERE groupname = 'ISOLIR' AND attribute = 'Framed-Pool'
       );
     `);
   } finally {

@@ -7,12 +7,19 @@ export const loginSchema = z.object({
 
 export const nasDeviceSchema = z.object({
   name: z.string().min(2).max(100),
-  connectionType: z.enum(["VPN_WIREGUARD", "IP_PUBLIC", "LAN_MGMT", "L2TP"]).default("LAN_MGMT"),
-  ipAddress: z.string().min(7).max(64),
-  secret: z.string().min(4).max(128).optional(),
+  connectionType: z
+    .enum(["VPN_RADIUS", "VPN_WIREGUARD", "IP_PUBLIC", "LAN_MGMT", "L2TP", "SSTP", "OVPN"])
+    .default("LAN_MGMT"),
+  ipAddress: z.string().max(64).optional().nullable(),
+  secret: z.string().min(4).max(128).optional().or(z.literal("")),
   coaPort: z.coerce.number().int().min(1).max(65535).default(3799),
   routerOsVersion: z.enum(["v6", "v7"]).default("v7"),
   snmpCommunity: z.string().max(64).optional().nullable(),
+  snmpPort: z.coerce.number().int().min(1).max(65535).default(161),
+  vpnProtocol: z.enum(["OVPN", "SSTP", "L2TP", "WIREGUARD"]).optional().nullable(),
+  activeCidr: z.string().max(32).default("10.200.192.1/20"),
+  isolirAction: z.enum(["WEBPROXY", "RAW_DROP"]).default("WEBPROXY"),
+  natMode: z.enum(["MASQUERADE", "SRC_NAT"]).default("MASQUERADE"),
   isActive: z.boolean().default(true),
   description: z.string().max(255).optional().nullable()
 });

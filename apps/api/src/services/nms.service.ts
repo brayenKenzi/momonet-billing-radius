@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { decryptSecret, encryptSecret } from "../lib/crypto";
 import { getRedis, prisma } from "../lib/db";
+import { syncAllRoutersSnmp } from "./mikrotik-snmp.service";
 
 export interface RawNmsPppoe {
   mac?: string;
@@ -644,6 +645,9 @@ export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSy
 
     await redis.del(REDIS_OVERVIEW_KEY).catch(() => null);
     await fetchNmsAlarms(true).catch(() => null);
+    if (options?.force) {
+      await syncAllRoutersSnmp().catch(() => null);
+    }
 
     return {
       ok: true,
@@ -685,7 +689,7 @@ export async function getNmsOverview() {
     return JSON.parse(cached);
   }
 
-  const [cfg, allOnus, alarms] = await Promise.all([
+  const [cfg, allOnus, alarms, routers] = await Promise.all([
     getNmsRuntimeConfig(),
     prisma.nmsOnuCache.findMany({
       select: {
@@ -696,7 +700,26 @@ export async function getNmsOverview() {
         subscriptionId: true
       }
     }),
-    cfgIsConfiguredSafe()
+    cfgIsConfiguredSafe(),
+    prisma.nasDevice.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        name: true,
+        ipAddress: true,
+        connectionType: true,
+        snmpStatus: true,
+        snmpIdentity: true,
+        snmpModel: true,
+        snmpRosVersion: true,
+        snmpCpuLoad: true,
+        snmpMemUsedPct: true,
+        snmpUptime: true,
+        snmpActivePppoe: true,
+        snmpLastCheckedAt: true
+      }
+    })
   ]);
 
   const oltSummaryMap = new Map<
@@ -760,6 +783,7 @@ export async function getNmsOverview() {
       matchedBillingCount
     },
     olts: [...oltSummaryMap.values()].sort((a, b) => a.host.localeCompare(b.host)),
+    routers,
     alarms: alarms.today.slice(0, 30),
     olderAlarmCount: alarms.olderCount
   };

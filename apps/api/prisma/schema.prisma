@@ -154,22 +154,38 @@ model Region {
 }
 
 model NasDevice {
-  id              String         @id @default(cuid())
-  name            String
-  connectionType  String         @default("LAN_MGMT")
-  ipAddress       String         @unique
-  secretEnc       String
-  coaPort         Int            @default(3799)
-  routerOsVersion String         @default("v7")
-  snmpCommunity   String?
-  isActive        Boolean        @default(true)
-  lastSeenAt      DateTime?
-  description     String?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  subscriptions   Subscription[]
-  vouchers        Voucher[]
-  voucherBatches  VoucherBatch[]
+  id                String         @id @default(cuid())
+  name              String
+  connectionType    String         @default("LAN_MGMT")
+  ipAddress         String         @unique
+  secretEnc         String
+  coaPort           Int            @default(3799)
+  routerOsVersion   String         @default("v7")
+  snmpCommunity     String?
+  snmpPort          Int            @default(161)
+  snmpStatus        String?        // CONNECTED | DISCONNECTED
+  snmpIdentity      String?
+  snmpModel         String?
+  snmpRosVersion    String?
+  snmpCpuLoad       Int?
+  snmpMemUsedPct    Int?
+  snmpUptime        String?
+  snmpActivePppoe   Int?
+  snmpLastCheckedAt DateTime?
+  vpnUsername       String?
+  vpnPasswordEnc    String?
+  vpnProtocol       String?        // OVPN | SSTP | L2TP | WIREGUARD
+  activeCidr        String         @default("10.200.192.1/20")
+  isolirAction      String         @default("WEBPROXY")
+  natMode           String         @default("MASQUERADE")
+  isActive          Boolean        @default(true)
+  lastSeenAt        DateTime?
+  description       String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  subscriptions     Subscription[]
+  vouchers          Voucher[]
+  voucherBatches    VoucherBatch[]
 }
 
 model Mitra {

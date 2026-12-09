@@ -55,12 +55,14 @@ export async function syncProfileToRadius(params: {
       [params.radiusGroup, params.rateLimit]
     );
 
-    if (params.framedPool && params.framedPool.trim().length > 0) {
-      await client.query(
-        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Framed-Pool', ':=', $2)",
-        [params.radiusGroup, params.framedPool.trim()]
-      );
-    }
+    const effectivePool =
+      params.framedPool && params.framedPool.trim().length > 0
+        ? params.framedPool.trim()
+        : "POOL_ACTIVE";
+    await client.query(
+      "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Framed-Pool', ':=', $2)",
+      [params.radiusGroup, effectivePool]
+    );
 
     // Interval accounting 5 menit agar radacct tidak membebani DB
     await client.query(
@@ -107,7 +109,7 @@ export async function syncSubscriptionToRadius(params: {
       [params.username, params.passwordPlain]
     );
 
-    if (params.staticIp && params.staticIp.trim().length > 0) {
+    if (params.status !== "ISOLATED" && params.staticIp && params.staticIp.trim().length > 0) {
       await client.query(
         "INSERT INTO radreply (username, attribute, op, value) VALUES ($1, 'Framed-IP-Address', ':=', $2)",
         [params.username, params.staticIp.trim()]
