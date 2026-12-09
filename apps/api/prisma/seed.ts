@@ -2,51 +2,9 @@ import { PrismaClient } from "@prisma/client";
 import { DEFAULT_ROLES } from "@momonet/shared";
 import { Pool } from "pg";
 import { hashPassword } from "../src/lib/crypto";
+import { RLRADIUS_WA_TEMPLATES } from "../src/services/wa-templates";
 
 const prisma = new PrismaClient();
-
-const DEFAULT_WA_TEMPLATES = [
-  {
-    triggerType: "REGISTRASI" as const,
-    title: "Notifikasi Registrasi Pelanggan Baru",
-    body: "Halo *{nama}*, layanan internet Anda ({id_pelanggan}) telah aktif dengan paket *{paket}*. Terima kasih telah bergabung bersama MOMO NETWORK."
-  },
-  {
-    triggerType: "PENAGIHAN" as const,
-    title: "Notifikasi Penagihan Invoice",
-    body: "Halo *{nama}*, tagihan internet Anda No. *{no_invoice}* sebesar *{nominal}* telah terbit. Jatuh tempo: *{jatuh_tempo}*. Bayar mudah di sini: {link_bayar}"
-  },
-  {
-    triggerType: "ISOLIR" as const,
-    title: "Notifikasi Layanan Terisolir",
-    body: "Mohon maaf *{nama}*, layanan internet ({id_pelanggan}) saat ini sedang *TERISOLIR* karena melewati jatuh tempo tagihan {no_invoice} sebesar {nominal}. Segera lakukan pembayaran melalui {link_bayar} agar aktif otomatis."
-  },
-  {
-    triggerType: "LUNAS" as const,
-    title: "Notifikasi Pembayaran Lunas",
-    body: "Terima kasih *{nama}*! Pembayaran invoice *{no_invoice}* sebesar *{nominal}* telah kami terima. Layanan internet Anda sudah aktif kembali."
-  },
-  {
-    triggerType: "TIKET_MASUK" as const,
-    title: "Notifikasi Tiket Gangguan Masuk",
-    body: "Halo *{nama}*, laporan gangguan Anda dengan nomor tiket *{no_tiket}* telah kami terima dan sedang diteruskan ke tim teknisi."
-  },
-  {
-    triggerType: "UPDATE_TIKET" as const,
-    title: "Notifikasi Update Tiket",
-    body: "Update tiket *{no_tiket}*: Status saat ini *{status}*. Catatan teknisi: {catatan}."
-  },
-  {
-    triggerType: "JADWAL_TIKET" as const,
-    title: "Notifikasi Jadwal Pengerjaan Tiket",
-    body: "Halo *{nama}*, kunjungan teknisi untuk tiket *{no_tiket}* dijadwalkan pada *{jadwal}*."
-  },
-  {
-    triggerType: "KIRIM_VOUCHER" as const,
-    title: "Notifikasi Pengiriman Voucher Hotspot",
-    body: "Berikut kode voucher Wi-Fi Anda: *{kode_voucher}* (Paket: {paket}, Berlaku: {durasi})."
-  }
-];
 
 async function seedRadiusDefaults() {
   const radiusUrl = process.env.RADIUS_DATABASE_URL;
@@ -123,15 +81,15 @@ async function main() {
     create: { name: "Pusat", description: "Wilayah utama operasional" }
   });
 
-  for (const tpl of DEFAULT_WA_TEMPLATES) {
+  for (const tpl of RLRADIUS_WA_TEMPLATES) {
     await prisma.waTemplate.upsert({
       where: { triggerType: tpl.triggerType },
-      update: { defaultBody: tpl.body },
+      update: { title: tpl.title, defaultBody: tpl.defaultBody },
       create: {
         triggerType: tpl.triggerType,
         title: tpl.title,
-        body: tpl.body,
-        defaultBody: tpl.body,
+        body: tpl.defaultBody,
+        defaultBody: tpl.defaultBody,
         isActive: true
       }
     });

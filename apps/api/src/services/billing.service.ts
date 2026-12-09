@@ -138,7 +138,10 @@ export async function isolateSubscription(
 
   const latestUnpaid = await prisma.invoice.findFirst({
     where: { subscriptionId: sub.id, status: { in: ["UNPAID", "SUSPENDED"] } },
-    orderBy: { dueDate: "asc" }
+    orderBy: { dueDate: "asc" },
+    include: {
+      pgTransactions: { where: { status: "UNPAID" }, take: 1, orderBy: { createdAt: "desc" } }
+    }
   });
   if (latestUnpaid) {
     const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
@@ -152,7 +155,7 @@ export async function isolateSubscription(
         totalAmount: latestUnpaid.totalAmount,
         dueDate: latestUnpaid.dueDate,
         packageName: sub.profile.name,
-        payLink: `${publicUrl}/billing/unpaid`
+        payLink: latestUnpaid.pgTransactions[0]?.checkoutUrl || `${publicUrl}/portal`
       })
     }).catch(() => null);
   }
@@ -239,7 +242,7 @@ export async function settleInvoicePayment(params: {
 
     if (!invoice) throw new Error("Invoice tidak ditemukan");
     if (invoice.status === "PAID") {
-      return { invoice, alreadyPaid: true, wasIsolated: false };
+      return { invoice, alreadyPaid: true, wasIsolated: false, nextIsolateDate: invoice.subscription.isolateDate };
     }
 
     await tx.invoice.update({
@@ -286,7 +289,7 @@ export async function settleInvoicePayment(params: {
       }
     });
 
-    return { invoice, alreadyPaid: false, wasIsolated };
+    return { invoice, alreadyPaid: false, wasIsolated, nextIsolateDate };
   });
 
   if (result.alreadyPaid) {
@@ -319,7 +322,10 @@ export async function settleInvoicePayment(params: {
       totalAmount: result.invoice.totalAmount,
       dueDate: result.invoice.dueDate,
       packageName: result.invoice.subscription.profile.name,
-      payLink: `${publicUrl}/billing/paid`
+      payLink: `${publicUrl}/portal`,
+      channel: params.channel || params.method,
+      paidAt,
+      isolateDate: result.nextIsolateDate
     })
   }).catch(() => null);
 

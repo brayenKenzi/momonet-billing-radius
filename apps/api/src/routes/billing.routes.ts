@@ -117,7 +117,7 @@ export async function registerBillingRoutes(app: FastifyInstance) {
           totalAmount: inv.totalAmount,
           dueDate: inv.dueDate,
           packageName: sub.profile.name,
-          payLink: `${publicUrl}/billing/unpaid`
+          payLink: `${publicUrl}/portal`
         })
       }).catch(() => null);
     }
@@ -243,7 +243,10 @@ export async function registerBillingRoutes(app: FastifyInstance) {
         totalAmount: inv.totalAmount,
         dueDate: inv.dueDate,
         packageName: sub.profile.name,
-        payLink: `${publicUrl}/billing/paid`
+        payLink: `${publicUrl}/portal`,
+        channel: parsed.data.paymentMethod,
+        paidAt: now,
+        isolateDate: endPeriod
       })
     }).catch(() => null);
 
@@ -341,7 +344,10 @@ export async function registerBillingRoutes(app: FastifyInstance) {
     const { id } = request.params as { id: string };
     const inv = await prisma.invoice.findUnique({
       where: { id },
-      include: { subscription: { include: { customer: true, profile: true } } }
+      include: {
+        subscription: { include: { customer: true, profile: true } },
+        pgTransactions: { where: { status: "UNPAID" }, take: 1, orderBy: { createdAt: "desc" } }
+      }
     });
     if (!inv) return reply.code(404).send({ error: "Invoice tidak ditemukan" });
     const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
@@ -355,7 +361,7 @@ export async function registerBillingRoutes(app: FastifyInstance) {
         totalAmount: inv.totalAmount,
         dueDate: inv.dueDate,
         packageName: inv.subscription.profile.name,
-        payLink: `${publicUrl}/billing/unpaid`
+        payLink: inv.pgTransactions[0]?.checkoutUrl || `${publicUrl}/portal`
       })
     });
     return { ok: true, logId };

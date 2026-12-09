@@ -24,7 +24,7 @@ import {
   unisolateSubscription
 } from "../services/billing.service";
 import { enqueueCoaDisconnect } from "../lib/queues";
-import { queueTriggerNotification } from "../services/fonnte.service";
+import { buildRegistrationVariables, queueTriggerNotification } from "../services/fonnte.service";
 
 export function escapeMikrotikString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, " ");
@@ -907,12 +907,18 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     await queueTriggerNotification({
       triggerType: "REGISTRASI",
       phone: created.sub.customer.phone,
-      variables: {
-        nama: created.sub.customer.name,
-        id_pelanggan: created.sub.serviceNumber,
-        paket: profile.name,
-        link_bayar: `${publicUrl}/billing/unpaid`
-      }
+      variables: buildRegistrationVariables({
+        customerName: created.sub.customer.name,
+        serviceNumber: created.sub.serviceNumber,
+        phone: created.sub.customer.phone,
+        installAddress: created.sub.installAddress || created.sub.customer.address,
+        packageName: profile.name,
+        price: profile.price,
+        billingType: created.sub.billingType === "PASCABAYAR" ? "Pascabayar" : "Prabayar",
+        activeDate: created.sub.activeDate,
+        isolateDate: created.sub.isolateDate,
+        clientAreaUrl: `${publicUrl}/portal`
+      })
     }).catch(() => null);
 
     await prisma.auditLog.create({

@@ -2,6 +2,25 @@ import { normalizePhone, formatRupiah } from "@momonet/shared";
 import { prisma } from "../lib/db";
 import { decryptSecret } from "../lib/crypto";
 import { enqueueWhatsappMessage } from "../lib/queues";
+import type { WaTriggerTypeKey } from "./wa-templates";
+
+export function formatIdDate(date: Date): string {
+  return date.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric"
+  });
+}
+
+export function formatIdDateTime(date: Date): string {
+  return date.toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
 
 export function renderTemplate(body: string, variables: Record<string, string>): string {
   return body.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key: string) => {
@@ -52,15 +71,7 @@ export async function createAndEnqueueWaLog(params: {
 }
 
 export async function queueTriggerNotification(params: {
-  triggerType:
-    | "REGISTRASI"
-    | "PENAGIHAN"
-    | "ISOLIR"
-    | "LUNAS"
-    | "TIKET_MASUK"
-    | "UPDATE_TIKET"
-    | "JADWAL_TIKET"
-    | "KIRIM_VOUCHER";
+  triggerType: WaTriggerTypeKey;
   phone: string;
   variables: Record<string, string>;
 }): Promise<string | null> {
@@ -138,18 +149,147 @@ export function buildInvoiceVariables(params: {
   dueDate: Date;
   packageName: string;
   payLink: string;
+  channel?: string | null;
+  paidAt?: Date | null;
+  isolateDate?: Date | null;
 }): Record<string, string> {
+  const formattedTotal = formatRupiah(params.totalAmount);
+  const formattedDue = formatIdDate(params.dueDate);
+  const formattedPaidAt = formatIdDateTime(params.paidAt || new Date());
+  const formattedIsolate = formatIdDate(params.isolateDate || params.dueDate);
+  const channelLabel = params.channel || "Pembayaran Online";
+
   return {
+    // RLRadius standard placeholders
+    invoice: params.invoiceNumber,
+    nama_pelanggan: params.customerName,
+    nolayanan: params.serviceNumber,
+    profile: params.packageName,
+    jatuh_tempo: formattedDue,
+    total: formattedTotal,
+    link_invoice: params.payLink,
+    channel: channelLabel,
+    tgl_lunas: formattedPaidAt,
+    tgl_isolir: formattedIsolate,
+    // Legacy aliases for custom templates
     nama: params.customerName,
     id_pelanggan: params.serviceNumber,
     no_invoice: params.invoiceNumber,
-    nominal: formatRupiah(params.totalAmount),
-    jatuh_tempo: params.dueDate.toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "long",
-      year: "numeric"
-    }),
+    nominal: formattedTotal,
     paket: params.packageName,
     link_bayar: params.payLink
+  };
+}
+
+export function buildRegistrationVariables(params: {
+  customerName: string;
+  serviceNumber: string;
+  phone: string;
+  installAddress: string;
+  packageName: string;
+  price: number;
+  billingType: string;
+  activeDate?: Date | null;
+  isolateDate?: Date | null;
+  clientAreaUrl: string;
+}): Record<string, string> {
+  const formattedPrice = formatRupiah(params.price);
+  const formattedActive = params.activeDate ? formatIdDate(params.activeDate) : "-";
+  const formattedIsolate = params.isolateDate ? formatIdDate(params.isolateDate) : "-";
+  return {
+    nama_pelanggan: params.customerName,
+    nolayanan: params.serviceNumber,
+    phone: params.phone,
+    alamat_pasang: params.installAddress || "-",
+    alamat: params.installAddress || "-",
+    profile: params.packageName,
+    harga: formattedPrice,
+    jenis_tagihan: params.billingType,
+    tgl_aktif: formattedActive,
+    tgl_isolir: formattedIsolate,
+    link_client_area: params.clientAreaUrl,
+    // Legacy aliases
+    nama: params.customerName,
+    id_pelanggan: params.serviceNumber,
+    paket: params.packageName,
+    link_bayar: params.clientAreaUrl
+  };
+}
+
+export function buildTicketVariables(params: {
+  ticketNumber: string;
+  serviceNumber?: string | null;
+  title?: string | null;
+  description?: string | null;
+  customerName: string;
+  phone: string;
+  address?: string | null;
+  status?: string | null;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
+  scheduledAt?: Date | string | null;
+}): Record<string, string> {
+  const now = new Date();
+  const tglMasuk = formatIdDateTime(params.createdAt || now);
+  const tglUpdate = formatIdDateTime(params.updatedAt || now);
+  const tglPengerjaan =
+    params.scheduledAt instanceof Date
+      ? formatIdDateTime(params.scheduledAt)
+      : params.scheduledAt
+        ? String(params.scheduledAt)
+        : tglUpdate;
+  const desc = params.description?.trim() || "-";
+
+  return {
+    no_tiket: params.ticketNumber,
+    nolayanan: params.serviceNumber || "-",
+    judul: params.title || "-",
+    deskripsi: desc,
+    nama_pelanggan: params.customerName,
+    phone: params.phone,
+    alamat: params.address || "-",
+    status: params.status || "BARU",
+    tgl_masuk: tglMasuk,
+    tgl_update: tglUpdate,
+    tgl_pengerjaan: tglPengerjaan,
+    // Legacy aliases
+    nama: params.customerName,
+    catatan: desc,
+    jadwal: tglPengerjaan
+  };
+}
+
+export function buildVoucherVariables(params: {
+  voucherCode: string;
+  packageName: string;
+  price: number;
+  validityLabel: string;
+  quotaLimit?: string | null;
+  durationLimit?: string | null;
+  activeAt?: Date | string | null;
+  expiredAt?: Date | string | null;
+  outletName?: string | null;
+  loginUrl?: string | null;
+}): Record<string, string> {
+  const formattedPrice = formatRupiah(params.price);
+  const tglAktif =
+    params.activeAt instanceof Date ? formatIdDateTime(params.activeAt) : params.activeAt || "-";
+  const tglExpired =
+    params.expiredAt instanceof Date ? formatIdDateTime(params.expiredAt) : params.expiredAt || "-";
+
+  return {
+    kode_voucher: params.voucherCode,
+    profile: params.packageName,
+    porfile: params.packageName, // RLRadius UI compatibility alias
+    paket: params.packageName,
+    harga_jual: formattedPrice,
+    masa_aktif: params.validityLabel,
+    durasi: params.validityLabel,
+    limit_quota: params.quotaLimit || "Unlimited",
+    limit_durasi: params.durationLimit || params.validityLabel,
+    tgl_aktif: tglAktif,
+    tgl_expired: tglExpired,
+    outlet: params.outletName || "Pusat",
+    url_login: params.loginUrl || "-"
   };
 }

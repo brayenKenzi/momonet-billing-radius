@@ -4,6 +4,11 @@ import { prisma } from "../lib/db";
 import { encryptSecret, hashPassword } from "../lib/crypto";
 import { requireAuth, requirePermission } from "../lib/auth";
 import { createAndEnqueueWaLog } from "../services/fonnte.service";
+import {
+  RLRADIUS_WA_TEMPLATES,
+  WA_TEMPLATE_META_BY_TRIGGER,
+  type WaTriggerTypeKey
+} from "../services/wa-templates";
 import { enqueueWhatsappMessage } from "../lib/queues";
 
 export function validateLogoUrl(raw: string | null | undefined): string | null {
@@ -53,22 +58,118 @@ export async function registerSystemRoutes(app: FastifyInstance) {
   });
 
   // WhatsApp Gateway (/whatsapp)
+  app.get("/api/whatsapp/config", { preHandler: [requirePermission("whatsapp.view")] }, async () => {
+    const setting = await prisma.systemSetting.upsert({
+      where: { id: "default" },
+      update: {},
+      create: { id: "default" }
+    });
+    return {
+      delaySeconds: setting.fonnteDelaySeconds,
+      hasFonnteToken: Boolean(setting.fonnteTokenEnc || process.env.FONNTE_TOKEN)
+    };
+  });
+
   app.get("/api/whatsapp/logs", { preHandler: [requirePermission("whatsapp.view")] }, async () => {
     return prisma.waLog.findMany({ orderBy: { createdAt: "desc" }, take: 200 });
   });
 
   app.get("/api/whatsapp/templates", { preHandler: [requirePermission("whatsapp.view")] }, async () => {
-    return prisma.waTemplate.findMany({ orderBy: { triggerType: "asc" } });
+    let existing = await prisma.waTemplate.findMany();
+    const existingSet = new Set(existing.map((row) => row.triggerType));
+    const missing = RLRADIUS_WA_TEMPLATES.filter((tpl) => !existingSet.has(tpl.triggerType));
+    if (missing.length > 0) {
+      await Promise.all(
+        missing.map((tpl) =>
+          prisma.waTemplate.upsert({
+            where: { triggerType: tpl.triggerType },
+            update: {},
+            create: {
+              triggerType: tpl.triggerType,
+              title: tpl.title,
+              body: tpl.defaultBody,
+              defaultBody: tpl.defaultBody,
+              isActive: true
+            }
+          })
+        )
+      );
+      existing = await prisma.waTemplate.findMany();
+    }
+    return existing
+      .map((row) => {
+        const meta = WA_TEMPLATE_META_BY_TRIGGER[row.triggerType as WaTriggerTypeKey];
+        return {
+          ...row,
+          order: meta?.order ?? 99,
+          variables: meta?.variables ?? []
+        };
+      })
+      .sort((a, b) => a.order - b.order);
+  });
+
+  app.put("/api/whatsapp/templates/bulk", { preHandler: [requirePermission("whatsapp.config")] }, async (request, reply) => {
+    const body = (request.body || {}) as {
+      templates?: Array<{ id?: unknown; body?: unknown; isActive?: unknown }>;
+    };
+    if (
+      !Array.isArray(body.templates) ||
+      body.templates.length === 0 ||
+      body.templates.some((item) => typeof item.id !== "string" || !item.id || typeof item.body !== "string")
+    ) {
+      return reply.code(400).send({ error: "Daftar template tidak valid" });
+    }
+    const items = body.templates as Array<{ id: string; body: string; isActive?: boolean }>;
+    await prisma.$transaction(
+      items.map((item) =>
+        prisma.waTemplate.update({
+          where: { id: item.id },
+          data: {
+            body: item.body,
+            ...(typeof item.isActive === "boolean" ? { isActive: item.isActive } : {})
+          }
+        })
+      )
+    );
+    return { ok: true, updatedCount: items.length };
+  });
+
+  app.post("/api/whatsapp/templates/reset-all", { preHandler: [requirePermission("whatsapp.config")] }, async () => {
+    await prisma.$transaction(
+      RLRADIUS_WA_TEMPLATES.map((tpl) =>
+        prisma.waTemplate.upsert({
+          where: { triggerType: tpl.triggerType },
+          update: {
+            title: tpl.title,
+            body: tpl.defaultBody,
+            defaultBody: tpl.defaultBody,
+            isActive: true
+          },
+          create: {
+            triggerType: tpl.triggerType,
+            title: tpl.title,
+            body: tpl.defaultBody,
+            defaultBody: tpl.defaultBody,
+            isActive: true
+          }
+        })
+      )
+    );
+    return { ok: true, count: RLRADIUS_WA_TEMPLATES.length };
   });
 
   app.put("/api/whatsapp/templates/:id", { preHandler: [requirePermission("whatsapp.config")] }, async (request) => {
     const { id } = request.params as { id: string };
     const body = (request.body || {}) as { body?: string; isActive?: boolean; resetDefault?: boolean };
     const existing = await prisma.waTemplate.findUniqueOrThrow({ where: { id } });
+    const meta = WA_TEMPLATE_META_BY_TRIGGER[existing.triggerType as WaTriggerTypeKey];
+    const canonicalDefault = meta?.defaultBody ?? existing.defaultBody;
     return prisma.waTemplate.update({
       where: { id },
       data: {
-        body: body.resetDefault ? existing.defaultBody : body.body ?? existing.body,
+        title: meta?.title ?? existing.title,
+        defaultBody: canonicalDefault,
+        body: body.resetDefault ? canonicalDefault : body.body ?? existing.body,
         isActive: body.isActive ?? existing.isActive
       }
     });
@@ -89,7 +190,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/whatsapp/blast", { preHandler: [requirePermission("whatsapp.blast")] }, async (request, reply) => {
-    const body = (request.body || {}) as { target?: "ALL_ACTIVE" | "UNPAID"; message?: string };
+    const body = (request.body || {}) as { target?: "ALL_ACTIVE" | "UNPAID" | "ALL_CUSTOMERS"; message?: string };
     if (!body.message || !body.message.trim()) {
       return reply.code(400).send({ error: "Pesan blast wajib diisi" });
     }
@@ -99,10 +200,14 @@ export async function registerSystemRoutes(app: FastifyInstance) {
             where: { invoices: { some: { status: { in: ["UNPAID", "SUSPENDED"] } } } },
             include: { customer: true }
           })
-        : await prisma.subscription.findMany({
-            where: { status: { in: ["ACTIVE", "ISOLATED"] } },
-            include: { customer: true }
-          });
+        : body.target === "ALL_CUSTOMERS"
+          ? await prisma.subscription.findMany({
+              include: { customer: true }
+            })
+          : await prisma.subscription.findMany({
+              where: { status: { in: ["ACTIVE", "ISOLATED"] } },
+              include: { customer: true }
+            });
 
     const setting = await prisma.systemSetting.findUnique({ where: { id: "default" } });
     const stepMs = (setting?.fonnteDelaySeconds ?? 3) * 1000;
@@ -113,7 +218,9 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       if (!s.customer.phone || seenPhones.has(s.customer.phone)) continue;
       seenPhones.add(s.customer.phone);
       const personalMsg = body.message
+        .replace(/\{nama_pelanggan\}/g, s.customer.name)
         .replace(/\{nama\}/g, s.customer.name)
+        .replace(/\{nolayanan\}/g, s.serviceNumber)
         .replace(/\{id_pelanggan\}/g, s.serviceNumber);
       const res = await createAndEnqueueWaLog({
         phone: s.customer.phone,

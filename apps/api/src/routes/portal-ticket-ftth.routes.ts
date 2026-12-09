@@ -6,7 +6,7 @@ import { decryptSecret, encryptSecret, hashToken, signJwt, verifyJwt } from "../
 import { requireAuth, requirePermission } from "../lib/auth";
 import { createRateLimiter } from "../lib/rate-limit";
 import { computeTicketSlaMinutes, sendTelegramAlert } from "../services/telegram.service";
-import { queueTriggerNotification } from "../services/fonnte.service";
+import { buildTicketVariables, createAndEnqueueWaLog, queueTriggerNotification } from "../services/fonnte.service";
 import {
   createTripayClientTopup,
   createTripayTransaction,
@@ -56,7 +56,10 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   app.post("/api/tickets", { preHandler: [requirePermission("tiket.create")] }, async (request, reply) => {
     const parsed = ticketSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Data tiket tidak valid" });
-    const customer = await prisma.customer.findUnique({ where: { id: parsed.data.customerId } });
+    const customer = await prisma.customer.findUnique({
+      where: { id: parsed.data.customerId },
+      include: { subscriptions: { take: 1, orderBy: { createdAt: "desc" } } }
+    });
     if (!customer) return reply.code(404).send({ error: "Pelanggan tidak ditemukan" });
 
     const ticketNumber = `TKT-${Date.now().toString().slice(-6)}`;
@@ -81,7 +84,17 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
     await queueTriggerNotification({
       triggerType: "TIKET_MASUK",
       phone: customer.phone,
-      variables: { nama: customer.name, no_tiket: ticketNumber }
+      variables: buildTicketVariables({
+        ticketNumber,
+        serviceNumber: customer.subscriptions[0]?.serviceNumber || "-",
+        title: created.title,
+        description: created.description,
+        customerName: customer.name,
+        phone: customer.phone,
+        address: customer.address,
+        status: created.status,
+        createdAt: created.createdAt
+      })
     }).catch(() => null);
 
     return reply.code(201).send(created);
@@ -89,10 +102,15 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
 
   app.put("/api/tickets/:id/status", { preHandler: [requirePermission("tiket.update")] }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const body = (request.body || {}) as { status: string; technician?: string; note?: string };
+    const body = (request.body || {}) as {
+      status: string;
+      technician?: string;
+      note?: string;
+      scheduledAt?: string;
+    };
     const existing = await prisma.ticket.findUnique({
       where: { id },
-      include: { customer: true }
+      include: { customer: { include: { subscriptions: { take: 1, orderBy: { createdAt: "desc" } } } } }
     });
     if (!existing) return reply.code(404).send({ error: "Tiket tidak ditemukan" });
 
@@ -119,15 +137,23 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
       });
     }
 
+    const isScheduled = Boolean(body.scheduledAt) || body.status.toUpperCase() === "DIJADWALKAN";
     await queueTriggerNotification({
-      triggerType: "UPDATE_TIKET",
+      triggerType: isScheduled ? "JADWAL_TIKET" : "UPDATE_TIKET",
       phone: existing.customer.phone,
-      variables: {
-        nama: existing.customer.name,
-        no_tiket: existing.ticketNumber,
+      variables: buildTicketVariables({
+        ticketNumber: existing.ticketNumber,
+        serviceNumber: existing.customer.subscriptions[0]?.serviceNumber || "-",
+        title: existing.title,
+        description: body.note || existing.description || "-",
+        customerName: existing.customer.name,
+        phone: existing.customer.phone,
+        address: existing.customer.address,
         status: body.status,
-        catatan: body.note || "-"
-      }
+        createdAt: existing.createdAt,
+        updatedAt: now,
+        scheduledAt: body.scheduledAt || (body.technician ? `Teknisi: ${body.technician}` : undefined)
+      })
     }).catch(() => null);
 
     return updated;
@@ -306,16 +332,11 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
       }
     });
 
-    await queueTriggerNotification({
-      triggerType: "PENAGIHAN",
+    const setting = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+    const companyName = setting?.companyName || "Portal Pelanggan";
+    await createAndEnqueueWaLog({
       phone: sub.customer.phone,
-      variables: {
-        nama: sub.customer.name,
-        no_invoice: `OTP: *${otpCode}*`,
-        nominal: "Portal Pelanggan",
-        jatuh_tempo: "10 menit",
-        link_bayar: "-"
-      }
+      message: `Halo *${sub.customer.name}*,\n\nKode OTP masuk ${companyName} Anda adalah: *${otpCode}*\n\nBerlaku selama 10 menit. Mohon tidak membagikan kode ini kepada siapa pun.`
     }).catch(() => null);
 
     return { ok: true, message: "Kode OTP dikirim ke WhatsApp terdaftar." };
@@ -475,7 +496,10 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
       phone?: string;
     };
     if (!body.title) return reply.code(400).send({ error: "Judul keluhan wajib diisi" });
-    const customer = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
+    const customer = await prisma.customer.findUniqueOrThrow({
+      where: { id: customerId },
+      include: { subscriptions: { take: 1, orderBy: { createdAt: "desc" } } }
+    });
     const extraLines = [
       body.serviceNumber ? `No. Layanan: ${body.serviceNumber}` : "",
       body.address ? `Lokasi/Koordinat: ${body.address}` : "",
@@ -496,6 +520,21 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
         createdBy: customer.name
       }
     });
+    await queueTriggerNotification({
+      triggerType: "TIKET_MASUK",
+      phone: body.phone || customer.phone,
+      variables: buildTicketVariables({
+        ticketNumber: created.ticketNumber,
+        serviceNumber: body.serviceNumber || customer.subscriptions[0]?.serviceNumber || "-",
+        title: created.title,
+        description: created.description,
+        customerName: customer.name,
+        phone: body.phone || customer.phone,
+        address: body.address || customer.address,
+        status: created.status,
+        createdAt: created.createdAt
+      })
+    }).catch(() => null);
     return reply.code(201).send(created);
   });
 
