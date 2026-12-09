@@ -52,7 +52,7 @@ export const SIDEBAR_MENU: NavItem[] = [
   { id: "odp", label: "ODP", href: "/odp", icon: "Network" },
   { id: "olt", label: "OLT", href: "/olt", icon: "Server" },
   { id: "acs", label: "GenieACS", href: "/acs", icon: "Cpu" },
-  { id: "libreqos", label: "LibreQoS", href: "/libreqos", icon: "Gauge" },
+  // LibreQoS dinonaktifkan sementara dari sidebar karena MikroTik CCR sudah memakai fq_codel
   { id: "tiket", label: "Tiket", href: "/tiket", icon: "LifeBuoy" },
   {
     id: "billing",

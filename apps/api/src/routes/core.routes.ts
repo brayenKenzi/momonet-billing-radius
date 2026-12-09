@@ -189,6 +189,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       todayInvoiceAgg,
       monthPayments,
       todayExpenseAgg,
+      monthOtherIncomes,
       monthExpenses,
       isolatedCount,
       activeSubCount,
@@ -212,6 +213,10 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       prisma.operatingTransaction.aggregate({
         _sum: { total: true },
         where: { type: "EXPENSE", trxDate: { gte: startOfDay } }
+      }),
+      prisma.operatingTransaction.findMany({
+        select: { total: true, trxDate: true },
+        where: { type: "INCOME", trxDate: { gte: startOfMonth, lt: endOfMonth } }
       }),
       prisma.operatingTransaction.findMany({
         select: { total: true, trxDate: true },
@@ -251,6 +256,10 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       if (!v.activatedAt) continue;
       const idx = new Date(v.activatedAt).getDate() - 1;
       if (idx >= 0 && idx < daysInMonth) dailyIncome[idx] += v.profile.price;
+    }
+    for (const inc of monthOtherIncomes) {
+      const idx = new Date(inc.trxDate).getDate() - 1;
+      if (idx >= 0 && idx < daysInMonth) dailyIncome[idx] += inc.total;
     }
     for (const ex of monthExpenses) {
       const idx = new Date(ex.trxDate).getDate() - 1;

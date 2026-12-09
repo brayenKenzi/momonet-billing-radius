@@ -449,8 +449,68 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
   });
 
   // === TRANSAKSI KAS & LAPORAN KEUANGAN / BHP-USO ===
-  app.get("/api/transactions", { preHandler: [requirePermission("billing.view")] }, async () => {
-    return prisma.operatingTransaction.findMany({ orderBy: { trxDate: "desc" }, take: 300 });
+  app.get("/api/transactions", { preHandler: [requirePermission("billing.view")] }, async (request) => {
+    const q = (request.query || {}) as { type?: string; source?: string };
+    const [kasRows, paymentRows] = await Promise.all([
+      prisma.operatingTransaction.findMany({
+        orderBy: { trxDate: "desc" },
+        take: 300
+      }),
+      prisma.payment.findMany({
+        include: {
+          invoice: {
+            include: {
+              subscription: {
+                include: { customer: true, profile: true }
+              }
+            }
+          }
+        },
+        orderBy: { paidAt: "desc" },
+        take: 300
+      })
+    ]);
+
+    const mappedKas = kasRows.map((r) => ({
+      id: r.id,
+      trxDate: r.trxDate,
+      category: r.category,
+      type: r.type,
+      source: "KAS" as const,
+      deletable: true,
+      adminName: r.adminName,
+      description: r.description,
+      invoiceNumber: null as string | null,
+      paymentChannel: null as string | null,
+      qty: r.qty,
+      total: r.total
+    }));
+
+    const mappedPayments = paymentRows.map((p) => ({
+      id: `pay_${p.id}`,
+      trxDate: p.paidAt,
+      category: "TAGIHAN INVOICE",
+      type: "INCOME",
+      source: "INVOICE" as const,
+      deletable: false,
+      adminName: p.recordedBy || "System",
+      description: `Pelunasan ${p.invoice.invoiceNumber} — ${p.invoice.subscription.customer.name} (${p.invoice.subscription.profile.name})`,
+      invoiceNumber: p.invoice.invoiceNumber,
+      paymentChannel: p.channel || p.method,
+      qty: 1,
+      total: p.amount
+    }));
+
+    const combined = [...mappedPayments, ...mappedKas]
+      .filter((row) => {
+        if (q.type && q.type !== "ALL" && row.type !== q.type) return false;
+        if (q.source && q.source !== "ALL" && row.source !== q.source) return false;
+        return true;
+      })
+      .sort((a, b) => new Date(b.trxDate).getTime() - new Date(a.trxDate).getTime())
+      .slice(0, 400);
+
+    return combined;
   });
 
   app.post("/api/transactions", { preHandler: [requirePermission("billing.pay")] }, async (request, reply) => {
