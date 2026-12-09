@@ -1,8 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Ban,
   CheckCircle2,
   ChevronDown,
@@ -115,6 +118,35 @@ type BulkActionType =
   | "CHANGE_BILLING_TYPE"
   | "DELETE";
 
+type SortField =
+  | "inet"
+  | "serviceNumber"
+  | "customerName"
+  | "serviceCategory"
+  | "mediaTier"
+  | "profile"
+  | "billingType"
+  | "billingCycle"
+  | "activeDate"
+  | "isolateDate"
+  | "username"
+  | "activeIp"
+  | "router"
+  | "region"
+  | "status";
+
+type InetFilter = "ALL" | "ONLINE" | "OFFLINE";
+
+function compareStrings(a: string | null | undefined, b: string | null | undefined): number {
+  return (a || "").localeCompare(b || "", "id", { numeric: true, sensitivity: "base" });
+}
+
+function compareDates(a: string | null | undefined, b: string | null | undefined): number {
+  const ta = a ? new Date(a).getTime() : 0;
+  const tb = b ? new Date(b).getTime() : 0;
+  return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
+}
+
 function generateStrongSecret(len = 10): string {
   const chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let out = "";
@@ -159,6 +191,9 @@ export default function LanggananPage() {
   const [mitraFilter, setMitraFilter] = useState("ALL");
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
+  const [inetFilter, setInetFilter] = useState<InetFilter>("ALL");
+  const [sortField, setSortField] = useState<SortField | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   // Seleksi massal & visibility password per baris
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -272,6 +307,25 @@ export default function LanggananPage() {
     setStatusFilter("ALL");
     setRegionFilter("ALL");
     setMitraFilter("ALL");
+    setInetFilter("ALL");
+    setSortField(null);
+    setSortDir("asc");
+    setPage(1);
+  };
+
+  const toggleSort = (field: SortField) => {
+    setPage(1);
+    if (sortField === field) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortDir("asc");
+    }
+  };
+
+  const cycleInetFilter = () => {
+    setPage(1);
+    setInetFilter((prev) => (prev === "ALL" ? "ONLINE" : prev === "ONLINE" ? "OFFLINE" : "ALL"));
   };
 
   const copyText = async (label: string, val: string) => {
@@ -557,10 +611,79 @@ export default function LanggananPage() {
     }
   };
 
+  const onlineCount = useMemo(() => rows.filter((r) => Boolean(r.isOnline)).length, [rows]);
+  const offlineCount = rows.length - onlineCount;
+
+  const processedRows = useMemo(() => {
+    const filtered = rows.filter((r) => {
+      if (inetFilter === "ONLINE") return Boolean(r.isOnline);
+      if (inetFilter === "OFFLINE") return !r.isOnline;
+      return true;
+    });
+
+    if (!sortField) return filtered;
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      let cmp = 0;
+      switch (sortField) {
+        case "inet":
+          cmp = Number(Boolean(a.isOnline)) - Number(Boolean(b.isOnline));
+          break;
+        case "serviceNumber":
+          cmp = compareStrings(a.serviceNumber, b.serviceNumber);
+          break;
+        case "customerName":
+          cmp = compareStrings(a.customer.name, b.customer.name);
+          break;
+        case "serviceCategory":
+          cmp = compareStrings(a.serviceCategory, b.serviceCategory);
+          break;
+        case "mediaTier":
+          cmp = compareStrings(
+            `${a.profile.mediaType || ""} ${a.profile.tierType || ""}`,
+            `${b.profile.mediaType || ""} ${b.profile.tierType || ""}`
+          );
+          break;
+        case "profile":
+          cmp = compareStrings(a.profile.name, b.profile.name);
+          break;
+        case "billingType":
+          cmp = compareStrings(a.billingType, b.billingType);
+          break;
+        case "billingCycle":
+          cmp = compareStrings(a.billingCycle, b.billingCycle);
+          break;
+        case "activeDate":
+          cmp = compareDates(a.activeDate, b.activeDate);
+          break;
+        case "isolateDate":
+          cmp = compareDates(a.isolateDate, b.isolateDate);
+          break;
+        case "username":
+          cmp = compareStrings(a.username, b.username);
+          break;
+        case "activeIp":
+          cmp = compareStrings(a.activeIp || a.staticIp, b.activeIp || b.staticIp);
+          break;
+        case "router":
+          cmp = compareStrings(a.nas.name, b.nas.name);
+          break;
+        case "region":
+          cmp = compareStrings(a.region?.name || "Pusat", b.region?.name || "Pusat");
+          break;
+        case "status":
+          cmp = compareStrings(a.status, b.status);
+          break;
+      }
+      return cmp * dir;
+    });
+  }, [rows, inetFilter, sortField, sortDir]);
+
   // Pagination slice
-  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(processedRows.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const pagedRows = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const pagedRows = processedRows.slice((safePage - 1) * pageSize, safePage * pageSize);
   const allOnPageSelected =
     pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(r.id));
 
@@ -890,6 +1013,68 @@ export default function LanggananPage() {
               </Button>
             </div>
           </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="mr-1 font-semibold text-slate-500 dark:text-slate-400">Filter INET:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setInetFilter("ALL");
+                  setPage(1);
+                }}
+                className={`rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                  inetFilter === "ALL"
+                    ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                }`}
+              >
+                Semua ({rows.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInetFilter("ONLINE");
+                  setPage(1);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                  inetFilter === "ONLINE"
+                    ? "bg-emerald-600 text-white"
+                    : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300"
+                }`}
+              >
+                <span className="h-2 w-2 rounded-full bg-current" />
+                Online ({onlineCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInetFilter("OFFLINE");
+                  setPage(1);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                  inetFilter === "OFFLINE"
+                    ? "bg-rose-600 text-white"
+                    : "bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300"
+                }`}
+              >
+                <span className="h-2 w-2 rounded-full bg-current" />
+                Offline ({offlineCount})
+              </button>
+            </div>
+            {sortField ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSortField(null);
+                  setSortDir("asc");
+                }}
+                className="text-xs font-medium text-teal-600 hover:underline dark:text-teal-400"
+              >
+                Reset urutan kolom
+              </button>
+            ) : null}
+          </div>
         </Surface>
 
         {/* Tabel Data Pelanggan Lengkap */}
@@ -898,14 +1083,30 @@ export default function LanggananPage() {
             <LoadingRows />
           ) : error ? (
             <ErrorState message={error} onRetry={load} />
-          ) : rows.length === 0 ? (
+          ) : processedRows.length === 0 ? (
             <EmptyState
               title="Belum Ada Pelanggan Cocok"
-              description="Tambahkan pelanggan baru atau ubah filter pencarian Anda."
+              description={
+                inetFilter !== "ALL"
+                  ? `Tidak ada pelanggan dengan status INET ${inetFilter} pada filter saat ini.`
+                  : "Tambahkan pelanggan baru atau ubah filter pencarian Anda."
+              }
               action={
-                <Button onClick={openAdd}>
-                  <Plus className="h-4 w-4" /> Tambah Pelanggan
-                </Button>
+                inetFilter !== "ALL" ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setInetFilter("ALL");
+                      setPage(1);
+                    }}
+                  >
+                    <RotateCcw className="h-4 w-4" /> Tampilkan Semua INET
+                  </Button>
+                ) : (
+                  <Button onClick={openAdd}>
+                    <Plus className="h-4 w-4" /> Tambah Pelanggan
+                  </Button>
+                )
               }
             />
           ) : (
@@ -922,20 +1123,191 @@ export default function LanggananPage() {
                           aria-label="Pilih semua di halaman ini"
                         />
                       </th>
-                      <th className="px-3 py-3 font-semibold">Inet</th>
-                      <th className="px-3 py-3 font-semibold">No. Layanan</th>
-                      <th className="px-3 py-3 font-semibold">Pelanggan</th>
-                      <th className="px-3 py-3 font-semibold">Ktg</th>
-                      <th className="px-3 py-3 font-semibold">Media / Tipe</th>
-                      <th className="px-3 py-3 font-semibold">Profile</th>
-                      <th className="px-3 py-3 font-semibold">Tagihan / Siklus</th>
-                      <th className="px-3 py-3 font-semibold">Tgl Aktif / Isolir</th>
-                      <th className="px-3 py-3 font-semibold">Username</th>
-                      <th className="px-3 py-3 font-semibold">Password</th>
-                      <th className="px-3 py-3 font-semibold">IP / MAC Address</th>
-                      <th className="px-3 py-3 font-semibold">Router / Addr List</th>
-                      <th className="px-3 py-3 font-semibold">Wilayah / Mitra</th>
-                      <th className="px-3 py-3 font-semibold">Status</th>
+                      <th className="whitespace-nowrap px-3 py-3 font-semibold">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={cycleInetFilter}
+                            title="Klik untuk filter cepat: Semua / Online / Offline"
+                            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide transition-colors ${
+                              inetFilter === "ONLINE"
+                                ? "bg-emerald-600 text-white"
+                                : inetFilter === "OFFLINE"
+                                  ? "bg-rose-600 text-white"
+                                  : "bg-slate-200/80 text-slate-700 hover:bg-slate-300/80 dark:bg-slate-800 dark:text-slate-200"
+                            }`}
+                          >
+                            <span>INET</span>
+                            {inetFilter !== "ALL" ? (
+                              <span>{inetFilter === "ONLINE" ? "ON" : "OFF"}</span>
+                            ) : null}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleSort("inet")}
+                            title="Urutkan Online / Offline"
+                            className="inline-flex items-center rounded p-0.5 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                          >
+                            {sortField === "inet" ? (
+                              sortDir === "asc" ? (
+                                <ArrowUp className="h-3 w-3 text-teal-600" />
+                              ) : (
+                                <ArrowDown className="h-3 w-3 text-teal-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="h-3 w-3 opacity-60" />
+                            )}
+                          </button>
+                        </div>
+                      </th>
+                      {(
+                        [
+                          { field: "serviceNumber", label: "No. Layanan" },
+                          { field: "customerName", label: "Pelanggan" },
+                          { field: "serviceCategory", label: "Ktg" },
+                          { field: "mediaTier", label: "Media / Tipe" },
+                          { field: "profile", label: "Profile" }
+                        ] as const
+                      ).map((col) => (
+                        <th key={col.field} className="whitespace-nowrap px-3 py-3 font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => toggleSort(col.field)}
+                            className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
+                          >
+                            <span>{col.label}</span>
+                            {sortField === col.field ? (
+                              sortDir === "asc" ? (
+                                <ArrowUp className="h-3 w-3 text-teal-600" />
+                              ) : (
+                                <ArrowDown className="h-3 w-3 text-teal-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="h-3 w-3 opacity-55" />
+                            )}
+                          </button>
+                        </th>
+                      ))}
+                      <th className="whitespace-nowrap px-3 py-3 font-semibold">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleSort("billingType")}
+                            className="inline-flex items-center gap-0.5 hover:text-slate-900 dark:hover:text-white"
+                          >
+                            <span>Jns Tagihan</span>
+                            {sortField === "billingType" ? (
+                              sortDir === "asc" ? (
+                                <ArrowUp className="h-3 w-3 text-teal-600" />
+                              ) : (
+                                <ArrowDown className="h-3 w-3 text-teal-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="h-3 w-3 opacity-55" />
+                            )}
+                          </button>
+                          <span className="opacity-40">/</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleSort("billingCycle")}
+                            className="inline-flex items-center gap-0.5 hover:text-slate-900 dark:hover:text-white"
+                          >
+                            <span>Siklus</span>
+                            {sortField === "billingCycle" ? (
+                              sortDir === "asc" ? (
+                                <ArrowUp className="h-3 w-3 text-teal-600" />
+                              ) : (
+                                <ArrowDown className="h-3 w-3 text-teal-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="h-3 w-3 opacity-55" />
+                            )}
+                          </button>
+                        </div>
+                      </th>
+                      <th className="whitespace-nowrap px-3 py-3 font-semibold">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleSort("activeDate")}
+                            className="inline-flex items-center gap-0.5 hover:text-slate-900 dark:hover:text-white"
+                          >
+                            <span>Tgl Aktif</span>
+                            {sortField === "activeDate" ? (
+                              sortDir === "asc" ? (
+                                <ArrowUp className="h-3 w-3 text-teal-600" />
+                              ) : (
+                                <ArrowDown className="h-3 w-3 text-teal-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="h-3 w-3 opacity-55" />
+                            )}
+                          </button>
+                          <span className="opacity-40">/</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleSort("isolateDate")}
+                            className="inline-flex items-center gap-0.5 hover:text-slate-900 dark:hover:text-white"
+                          >
+                            <span>Isolir</span>
+                            {sortField === "isolateDate" ? (
+                              sortDir === "asc" ? (
+                                <ArrowUp className="h-3 w-3 text-teal-600" />
+                              ) : (
+                                <ArrowDown className="h-3 w-3 text-teal-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="h-3 w-3 opacity-55" />
+                            )}
+                          </button>
+                        </div>
+                      </th>
+                      <th className="whitespace-nowrap px-3 py-3 font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("username")}
+                          className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
+                        >
+                          <span>Username</span>
+                          {sortField === "username" ? (
+                            sortDir === "asc" ? (
+                              <ArrowUp className="h-3 w-3 text-teal-600" />
+                            ) : (
+                              <ArrowDown className="h-3 w-3 text-teal-600" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="h-3 w-3 opacity-55" />
+                          )}
+                        </button>
+                      </th>
+                      <th className="whitespace-nowrap px-3 py-3 font-semibold">Password</th>
+                      {(
+                        [
+                          { field: "activeIp", label: "IP / MAC Address" },
+                          { field: "router", label: "Router / Addr List" },
+                          { field: "region", label: "Wilayah / Mitra" },
+                          { field: "status", label: "Status" }
+                        ] as const
+                      ).map((col) => (
+                        <th key={col.field} className="whitespace-nowrap px-3 py-3 font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => toggleSort(col.field)}
+                            className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
+                          >
+                            <span>{col.label}</span>
+                            {sortField === col.field ? (
+                              sortDir === "asc" ? (
+                                <ArrowUp className="h-3 w-3 text-teal-600" />
+                              ) : (
+                                <ArrowDown className="h-3 w-3 text-teal-600" />
+                              )
+                            ) : (
+                              <ArrowUpDown className="h-3 w-3 opacity-55" />
+                            )}
+                          </button>
+                        </th>
+                      ))}
                       <th className="px-3 py-3 text-right font-semibold">Aksi</th>
                     </tr>
                   </thead>
@@ -1127,8 +1499,8 @@ export default function LanggananPage() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 <span className="tabular-nums">
-                  Menampilkan {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, rows.length)}{" "}
-                  dari {rows.length} pelanggan
+                  Menampilkan {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, processedRows.length)}{" "}
+                  dari {processedRows.length} pelanggan
                 </span>
                 <div className="flex items-center gap-2">
                   <Button

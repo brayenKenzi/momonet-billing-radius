@@ -316,23 +316,240 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/map/pelanggan", { preHandler: [requirePermission("ftth.view")] }, async () => {
-    const subs = await prisma.subscription.findMany({
-      include: { customer: true, profile: true, region: true }
-    });
+    const [subs, onlineSessions, nmsOnus] = await Promise.all([
+      prisma.subscription.findMany({
+        include: { customer: true, profile: true, region: true, nas: true }
+      }),
+      listOnlineSessions(1000).catch(() => []),
+      prisma.nmsOnuCache
+        .findMany({
+          where: {
+            OR: [{ subscriptionId: { not: null } }, { pppoeUsername: { not: null } }]
+          },
+          select: {
+            subscriptionId: true,
+            pppoeUsername: true,
+            status: true,
+            rxPower: true,
+            oltName: true
+          }
+        })
+        .catch(() => [])
+    ]);
+
+    const sessionByUser = new Map<string, (typeof onlineSessions)[number]>();
+    for (const sess of onlineSessions) {
+      if (sess.username) {
+        sessionByUser.set(String(sess.username).toLowerCase(), sess);
+      }
+    }
+
+    const nmsBySubId = new Map<string, (typeof nmsOnus)[number]>();
+    const nmsByUser = new Map<string, (typeof nmsOnus)[number]>();
+    for (const onu of nmsOnus) {
+      if (onu.subscriptionId) nmsBySubId.set(onu.subscriptionId, onu);
+      if (onu.pppoeUsername) nmsByUser.set(onu.pppoeUsername.toLowerCase(), onu);
+    }
+
     return subs
-      .map((s) => ({
-        id: s.id,
-        serviceNumber: s.serviceNumber,
-        username: s.username,
-        customerName: s.customer.name,
-        profileName: s.profile.name,
-        status: s.status,
-        address: s.installAddress,
-        regionId: s.regionId || null,
-        regionName: s.region?.name || null,
-        coords: parseCoords(s.coordinates || s.customer.coordinates)
-      }))
+      .map((s) => {
+        const userKey = s.username.toLowerCase();
+        const sess = sessionByUser.get(userKey);
+        const onu = nmsBySubId.get(s.id) || nmsByUser.get(userKey);
+        return {
+          id: s.id,
+          serviceNumber: s.serviceNumber,
+          username: s.username,
+          customerName: s.customer.name,
+          phone: s.customer.phone,
+          profileName: s.profile.name,
+          nasName: s.nas.name,
+          status: s.status,
+          address: s.installAddress,
+          regionId: s.regionId || null,
+          regionName: s.region?.name || null,
+          isOnline: Boolean(sess),
+          activeIp: sess?.framed_ip ? String(sess.framed_ip) : s.staticIp || null,
+          nmsStatus: onu?.status || null,
+          nmsRxPower: onu?.rxPower ?? null,
+          oltName: onu?.oltName || null,
+          coords: parseCoords(s.coordinates || s.customer.coordinates)
+        };
+      })
       .filter((x) => x.coords !== null);
+  });
+
+  app.get("/api/map/pelanggan/:id/detail", { preHandler: [requirePermission("ftth.view")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const sub = await prisma.subscription.findUnique({
+      where: { id },
+      include: {
+        customer: true,
+        profile: true,
+        nas: {
+          select: {
+            id: true,
+            name: true,
+            ipAddress: true,
+            snmpStatus: true
+          }
+        },
+        region: true,
+        mitra: {
+          select: { id: true, name: true }
+        },
+        invoices: {
+          where: { status: "UNPAID" },
+          orderBy: { dueDate: "asc" },
+          take: 5,
+          select: {
+            id: true,
+            invoiceNumber: true,
+            totalAmount: true,
+            status: true,
+            dueDate: true
+          }
+        }
+      }
+    });
+
+    if (!sub) {
+      return reply.code(404).send({ error: "Pelanggan tidak ditemukan" });
+    }
+
+    let genieError: string | null = null;
+    const [onlineSessions, nmsOnu, genieDevices] = await Promise.all([
+      listOnlineSessions(1000).catch(() => []),
+      prisma.nmsOnuCache
+        .findFirst({
+          where: {
+            OR: [
+              { subscriptionId: sub.id },
+              { pppoeUsername: { equals: sub.username, mode: "insensitive" } }
+            ]
+          },
+          orderBy: { updatedAt: "desc" }
+        })
+        .catch(() => null),
+      listGenieDevices(400).catch((err) => {
+        genieError = err instanceof Error ? err.message : "GenieACS tidak terjangkau";
+        return null;
+      })
+    ]);
+
+    const userLower = sub.username.toLowerCase();
+    const matchedSession = onlineSessions.find(
+      (sess) => String(sess.username || "").toLowerCase() === userLower
+    );
+
+    const matchedGenie = Array.isArray(genieDevices)
+      ? genieDevices.find((d) => {
+          if (sub.acsDeviceId && d.id === sub.acsDeviceId) return true;
+          return d.pppoeUsername?.toLowerCase() === userLower;
+        }) || null
+      : null;
+
+    const coords = parseCoords(sub.coordinates || sub.customer.coordinates);
+
+    return {
+      subscription: {
+        id: sub.id,
+        serviceNumber: sub.serviceNumber,
+        username: sub.username,
+        status: sub.status,
+        serviceCategory: sub.serviceCategory,
+        billingType: sub.billingType,
+        billingCycle: sub.billingCycle,
+        installAddress: sub.installAddress,
+        coordinates: sub.coordinates || sub.customer.coordinates || null,
+        coords,
+        staticIp: sub.staticIp,
+        macAddress: sub.macAddress,
+        activeDate: sub.activeDate,
+        isolateDate: sub.isolateDate,
+        acsDeviceId: sub.acsDeviceId,
+        note: sub.note,
+        customer: {
+          id: sub.customer.id,
+          name: sub.customer.name,
+          phone: sub.customer.phone,
+          email: sub.customer.email,
+          address: sub.customer.address
+        },
+        profile: {
+          id: sub.profile.id,
+          name: sub.profile.name,
+          price: sub.profile.price,
+          rateLimit: sub.profile.rateLimit
+        },
+        nas: sub.nas,
+        region: sub.region,
+        mitra: sub.mitra,
+        unpaidInvoices: sub.invoices
+      },
+      radiusSession: matchedSession
+        ? {
+            online: true,
+            activeIp: matchedSession.framed_ip ? String(matchedSession.framed_ip) : null,
+            macAddress: matchedSession.mac_address ? String(matchedSession.mac_address) : null,
+            nasIp: matchedSession.nas_ip ? String(matchedSession.nas_ip) : null,
+            sessionTime: matchedSession.acctsessiontime ? Number(matchedSession.acctsessiontime) : 0,
+            inputOctets: matchedSession.acctinputoctets ? Number(matchedSession.acctinputoctets) : 0,
+            outputOctets: matchedSession.acctoutputoctets ? Number(matchedSession.acctoutputoctets) : 0,
+            startedAt: matchedSession.acctstarttime || null
+          }
+        : {
+            online: false,
+            activeIp: sub.staticIp || null,
+            macAddress: sub.macAddress || null,
+            nasIp: null,
+            sessionTime: 0,
+            inputOctets: 0,
+            outputOctets: 0,
+            startedAt: null
+          },
+      nmsOnu: nmsOnu
+        ? {
+            oltHost: nmsOnu.oltHost,
+            oltName: nmsOnu.oltName,
+            onuIndex: nmsOnu.onuIndex,
+            onuName: nmsOnu.onuName,
+            macAddress: nmsOnu.macAddress,
+            status: nmsOnu.status,
+            rxPower: nmsOnu.rxPower,
+            rxDrop: nmsOnu.rxDrop,
+            pppoeUsername: nmsOnu.pppoeUsername,
+            pppoeAddress: nmsOnu.pppoeAddress,
+            pppoeUptime: nmsOnu.pppoeUptime,
+            routerName: nmsOnu.routerName,
+            rxBps: nmsOnu.rxBps,
+            txBps: nmsOnu.txBps,
+            lastSeenAt: nmsOnu.lastSeenAt,
+            updatedAt: nmsOnu.updatedAt
+          }
+        : null,
+      genieDevice: matchedGenie
+        ? {
+            id: matchedGenie.id,
+            serialNumber: matchedGenie.serialNumber,
+            manufacturer: matchedGenie.manufacturer,
+            productClass: matchedGenie.productClass,
+            online: matchedGenie.online,
+            rxPower: matchedGenie.rxPower,
+            temperature: matchedGenie.temperature,
+            uptimeSec: matchedGenie.uptimeSec,
+            pppoeUsername: matchedGenie.pppoeUsername,
+            pppoeIp: matchedGenie.pppoeIp,
+            tr069Ip: matchedGenie.tr069Ip,
+            ssid24: matchedGenie.ssid24,
+            ssid5: matchedGenie.ssid5,
+            lastInform: matchedGenie.lastInform,
+            tags: matchedGenie.tags
+          }
+        : null,
+      genieError,
+      syncedAt: new Date().toISOString()
+    };
   });
 
   app.get("/api/map/odp", { preHandler: [requirePermission("ftth.view")] }, async () => {

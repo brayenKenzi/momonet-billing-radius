@@ -49,7 +49,13 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export default function LeafletMap({ markers }: { markers: MapMarker[] }) {
+export default function LeafletMap({
+  markers,
+  onMarkerClick
+}: {
+  markers: MapMarker[];
+  onMarkerClick?: (marker: MapMarker) => void;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<import("leaflet").Map | null>(null);
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
@@ -57,6 +63,11 @@ export default function LeafletMap({ markers }: { markers: MapMarker[] }) {
   const markersLayerRef = useRef<import("leaflet").LayerGroup | null>(null);
   const searchLayerRef = useRef<import("leaflet").LayerGroup | null>(null);
   const hasAutoFittedRef = useRef(false);
+  const onMarkerClickRef = useRef(onMarkerClick);
+
+  useEffect(() => {
+    onMarkerClickRef.current = onMarkerClick;
+  }, [onMarkerClick]);
 
   const [ready, setReady] = useState(false);
   const [layerMode, setLayerMode] = useState<LayerMode>("street");
@@ -150,7 +161,7 @@ export default function LeafletMap({ markers }: { markers: MapMarker[] }) {
     for (const m of markers) {
       latLngs.push([m.lat, m.lng]);
       const gmapsUrl = `https://www.google.com/maps?q=${m.lat},${m.lng}`;
-      L.circleMarker([m.lat, m.lng], {
+      const marker = L.circleMarker([m.lat, m.lng], {
         radius: 8,
         fillColor: m.color || "#0d9488",
         color: "#ffffff",
@@ -162,10 +173,19 @@ export default function LeafletMap({ markers }: { markers: MapMarker[] }) {
           `<div style="font-family:sans-serif;font-size:12px;line-height:1.45;">
             <strong>${escapeHtml(m.title)}</strong><br/>
             <span>${escapeHtml(m.subtitle)}</span><br/>
+            ${
+              onMarkerClickRef.current
+                ? `<span style="color:#0f766e;font-weight:600;display:inline-block;margin-top:4px;">Klik pin untuk detail lengkap &amp; sinkronisasi &rarr;</span><br/>`
+                : ""
+            }
             <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#0d9488;font-weight:600;text-decoration:none;display:inline-block;margin-top:4px;">Buka di Google Maps &rarr;</a>
           </div>`
         )
+        .on("click", () => {
+          onMarkerClickRef.current?.(m);
+        })
         .addTo(layer);
+      void marker;
     }
 
     if (latLngs.length > 0 && !selectedArea) {
