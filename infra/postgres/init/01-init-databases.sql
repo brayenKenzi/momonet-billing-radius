@@ -1,0 +1,2 @@
+CREATE DATABASE billing_db;
+CREATE DATABASE radius_db;

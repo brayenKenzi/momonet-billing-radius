@@ -1,0 +1,167 @@
+import crypto from "crypto";
+import { getRadiusPool } from "../lib/db";
+
+const SAFE_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Tanpa 0, O, 1, I
+
+export function generateSafeCode(length: number, prefix = ""): string {
+  const bytes = crypto.randomBytes(length);
+  let out = prefix;
+  for (let i = 0; i < length; i++) {
+    out += SAFE_CHARSET[bytes[i] % SAFE_CHARSET.length];
+  }
+  return out;
+}
+
+export function canMitraAfford(
+  balance: number,
+  debtLimit: number,
+  totalCost: number
+): boolean {
+  return balance + debtLimit >= totalCost;
+}
+
+export async function syncVoucherProfileToRadius(params: {
+  radiusGroup: string;
+  rateLimit: string;
+  sharedUsers: number;
+  quotaMb?: number | null;
+  durationMin?: number | null;
+}): Promise<void> {
+  const pool = getRadiusPool();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM radgroupcheck WHERE groupname = $1", [params.radiusGroup]);
+    await client.query("DELETE FROM radgroupreply WHERE groupname = $1", [params.radiusGroup]);
+
+    await client.query(
+      "INSERT INTO radgroupcheck (groupname, attribute, op, value) VALUES ($1, 'Simultaneous-Use', ':=', $2)",
+      [params.radiusGroup, String(params.sharedUsers)]
+    );
+    await client.query(
+      "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Rate-Limit', ':=', $2)",
+      [params.radiusGroup, params.rateLimit]
+    );
+    if (params.durationMin && params.durationMin > 0) {
+      await client.query(
+        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Session-Timeout', ':=', $2)",
+        [params.radiusGroup, String(params.durationMin * 60)]
+      );
+    }
+    if (params.quotaMb && params.quotaMb > 0) {
+      const bytes = BigInt(params.quotaMb) * BigInt(1024 * 1024);
+      await client.query(
+        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Total-Limit', ':=', $2)",
+        [params.radiusGroup, bytes.toString()]
+      );
+    }
+    await client.query(
+      "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Acct-Interim-Interval', ':=', '300')",
+      [params.radiusGroup]
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function syncVouchersBatchToRadius(
+  vouchers: Array<{ username: string; password: string }>,
+  radiusGroup: string
+): Promise<void> {
+  if (vouchers.length === 0) return;
+  const pool = getRadiusPool();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const v of vouchers) {
+      await client.query("DELETE FROM radcheck WHERE username = $1", [v.username]);
+      await client.query("DELETE FROM radusergroup WHERE username = $1", [v.username]);
+      await client.query(
+        "INSERT INTO radcheck (username, attribute, op, value) VALUES ($1, 'Cleartext-Password', ':=', $2)",
+        [v.username, v.password]
+      );
+      await client.query(
+        "INSERT INTO radusergroup (username, groupname, priority) VALUES ($1, $2, 1)",
+        [v.username, radiusGroup]
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function setVoucherMacLockInRadius(
+  username: string,
+  macAddress: string | null
+): Promise<void> {
+  const pool = getRadiusPool();
+  await pool.query(
+    "DELETE FROM radcheck WHERE username = $1 AND attribute = 'Calling-Station-Id'",
+    [username]
+  );
+  if (macAddress) {
+    await pool.query(
+      "INSERT INTO radcheck (username, attribute, op, value) VALUES ($1, 'Calling-Station-Id', '==', $2)",
+      [username, macAddress]
+    );
+  }
+}
+
+export async function removeVoucherFromRadius(username: string): Promise<void> {
+  const pool = getRadiusPool();
+  await pool.query("DELETE FROM radcheck WHERE username = $1", [username]);
+  await pool.query("DELETE FROM radreply WHERE username = $1", [username]);
+  await pool.query("DELETE FROM radusergroup WHERE username = $1", [username]);
+}
+
+export function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function sanitizeHtmlTemplate(html: string): string {
+  return html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(['"]).*?\1/gi, "")
+    .replace(/javascript:/gi, "");
+}
+
+export function renderVoucherRowHtml(
+  rowTemplate: string,
+  vars: Record<string, string>
+): string {
+  let out = sanitizeHtmlTemplate(rowTemplate);
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.split(`#${k}#`).join(escapeHtml(v));
+  }
+  return out;
+}
+
+export function calculateBhpUso(grossRevenue: number): {
+  grossRevenue: number;
+  bhpAmount: number;
+  usoAmount: number;
+  totalObligation: number;
+} {
+  const bhpAmount = Math.round(grossRevenue * 0.005); // 0.5% PNBP BHP Telekomunikasi
+  const usoAmount = Math.round(grossRevenue * 0.0125); // 1.25% Kontribusi USO
+  return {
+    grossRevenue,
+    bhpAmount,
+    usoAmount,
+    totalObligation: bhpAmount + usoAmount
+  };
+}

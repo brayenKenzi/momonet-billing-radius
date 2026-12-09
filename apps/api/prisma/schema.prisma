@@ -1,0 +1,643 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("BILLING_DATABASE_URL")
+}
+
+enum ServiceCategory {
+  PPP
+  DHCP
+  HOTSPOT
+}
+
+enum TierType {
+  RUMAHAN
+  BISNIS
+  DEDICATED
+}
+
+enum MediaType {
+  FIBER_OPTIC
+  KOAKSIAL
+  WIRELESS
+  TWISTED_PAIR
+  SATELIT
+}
+
+enum BillingCycle {
+  SIKLUS_PROFILE
+  SIKLUS_TETAP
+  SIKLUS_BULAN
+}
+
+enum BillingType {
+  PRABAYAR
+  PASCABAYAR
+}
+
+enum SubscriptionStatus {
+  PROSPECT
+  ACTIVE
+  ISOLATED
+  SUSPENDED
+  TERMINATED
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PAID
+  SUSPENDED
+  CANCELLED
+}
+
+enum PpnMode {
+  ALL_TAX
+  NO_TAX
+  OPTIONAL
+}
+
+enum SuspendedExtensionMode {
+  FROM_PAYMENT_DATE
+  FROM_ISOLATE_DATE
+}
+
+enum WaTriggerType {
+  REGISTRASI
+  PENAGIHAN
+  ISOLIR
+  LUNAS
+  TIKET_MASUK
+  UPDATE_TIKET
+  JADWAL_TIKET
+  KIRIM_VOUCHER
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isSystem    Boolean  @default(false)
+  permissions String[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  users       User[]
+}
+
+model User {
+  id           String        @id @default(cuid())
+  fullName     String
+  username     String        @unique
+  email        String?
+  phone        String?
+  address      String?
+  passwordHash String
+  roleId       String
+  role         Role          @relation(fields: [roleId], references: [id])
+  isActive     Boolean       @default(true)
+  otpEnabled   Boolean       @default(false)
+  lastLoginAt  DateTime?
+  lastLoginIp  String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  sessions     UserSession[]
+  auditLogs    AuditLog[]
+}
+
+model UserSession {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String   @unique
+  deviceInfo String?
+  ipAddress  String?
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  actorName String
+  ipAddress String?
+  action    String
+  detail    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  name        String
+  apiKey      String    @unique
+  secretEnc   String
+  whitelistIp String?
+  isActive    Boolean   @default(true)
+  lastUsedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Region {
+  id            String         @id @default(cuid())
+  name          String         @unique
+  description   String?
+  createdAt     DateTime       @default(now())
+  subscriptions Subscription[]
+  odps          Odp[]
+  odcs          Odc[]
+}
+
+model NasDevice {
+  id              String         @id @default(cuid())
+  name            String
+  connectionType  String         @default("LAN_MGMT")
+  ipAddress       String         @unique
+  secretEnc       String
+  coaPort         Int            @default(3799)
+  routerOsVersion String         @default("v7")
+  snmpCommunity   String?
+  isActive        Boolean        @default(true)
+  lastSeenAt      DateTime?
+  description     String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  subscriptions   Subscription[]
+  vouchers        Voucher[]
+  voucherBatches  VoucherBatch[]
+}
+
+model Mitra {
+  id            String           @id @default(cuid())
+  name          String
+  category      String           @default("RESELLER")
+  phone         String
+  email         String?
+  address       String?
+  balance       Int              @default(0)
+  debtLimit     Int              @default(0)
+  uniqueCode    String?
+  commissionPct Float            @default(0)
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  subscriptions Subscription[]
+  vouchers      Voucher[]
+  voucherBatches VoucherBatch[]
+  mutations     WalletMutation[]
+  topupInvoices TopupInvoice[]
+}
+
+model ServiceProfile {
+  id              String          @id @default(cuid())
+  name            String
+  serviceCategory ServiceCategory @default(PPP)
+  tierType        TierType        @default(RUMAHAN)
+  mediaType       MediaType       @default(FIBER_OPTIC)
+  radiusGroup     String          @unique
+  rateLimit       String
+  framedPool      String?
+  sharedUsers     Int             @default(1)
+  activeDays      Int             @default(30)
+  hpp             Int             @default(0)
+  commission      Int             @default(0)
+  price           Int
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  subscriptions   Subscription[]
+}
+
+model Customer {
+  id            String         @id @default(cuid())
+  customerCode  String         @unique
+  name          String
+  phone         String
+  email         String?
+  address       String
+  coordinates   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  subscriptions Subscription[]
+  tickets       Ticket[]
+  otps          ClientOtp[]
+}
+
+model Subscription {
+  id              String             @id @default(cuid())
+  serviceNumber   String             @unique
+  customerId      String
+  customer        Customer           @relation(fields: [customerId], references: [id])
+  nasId           String
+  nas             NasDevice          @relation(fields: [nasId], references: [id])
+  profileId       String
+  profile         ServiceProfile     @relation(fields: [profileId], references: [id])
+  regionId        String?
+  region          Region?            @relation(fields: [regionId], references: [id])
+  mitraId         String?
+  mitra           Mitra?             @relation(fields: [mitraId], references: [id])
+  serviceCategory ServiceCategory    @default(PPP)
+  username        String             @unique
+  passwordEnc     String
+  staticIp        String?
+  macAddress      String?
+  addressList     String?
+  installAddress  String
+  coordinates     String?
+  billingCycle    BillingCycle       @default(SIKLUS_TETAP)
+  billingType     BillingType        @default(PASCABAYAR)
+  status          SubscriptionStatus @default(ACTIVE)
+  manualIsolated  Boolean            @default(false)
+  applyPpn        Boolean            @default(false)
+  uniqueCode      Int?
+  installDate     DateTime           @default(now())
+  activeDate      DateTime           @default(now())
+  isolateDate     DateTime?
+  acsDeviceId     String?
+  note            String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  invoices        Invoice[]
+  stopRecord      SubscriptionStop?
+}
+
+model SubscriptionStop {
+  id             String       @id @default(cuid())
+  subscriptionId String       @unique
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  registeredAt   DateTime
+  stoppedAt      DateTime     @default(now())
+  reason         String?
+  createdAt      DateTime     @default(now())
+}
+
+model BillingSetting {
+  id                       String                 @id @default("default")
+  defaultBillingType       BillingType            @default(PASCABAYAR)
+  defaultCycle             BillingCycle           @default(SIKLUS_TETAP)
+  monthlyIsolateDay        Int                    @default(20)
+  invoiceDaysBefore        Int                    @default(5)
+  enableProrata            Boolean                @default(true)
+  ppnMode                  PpnMode                @default(OPTIONAL)
+  ppnRate                  Float                  @default(11)
+  suspendedExtensionMode   SuspendedExtensionMode @default(FROM_PAYMENT_DATE)
+  isolateHour              String                 @default("00:01")
+  usernameSuffix           String                 @default("")
+  autoDeductMitraRecurring Boolean                @default(false)
+  autoDeductMitraOneTime   Boolean                @default(false)
+  updatedAt                DateTime               @updatedAt
+}
+
+model Invoice {
+  id                String        @id @default(cuid())
+  invoiceNumber     String        @unique
+  subscriptionId    String
+  subscription      Subscription  @relation(fields: [subscriptionId], references: [id])
+  periodStart       DateTime
+  periodEnd         DateTime
+  issuedAt          DateTime      @default(now())
+  dueDate           DateTime
+  dispensationUntil DateTime?
+  subtotal          Int
+  discount          Int           @default(0)
+  ppnAmount         Int           @default(0)
+  uniqueCode        Int           @default(0)
+  totalAmount       Int
+  status            InvoiceStatus @default(UNPAID)
+  paidAt            DateTime?
+  paidByAdmin       String?
+  paymentMethod     String?
+  paymentChannel    String?
+  note              String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  items             InvoiceItem[]
+  payments          Payment[]
+  pgTransactions    PgTransaction[]
+
+  @@index([status, dueDate])
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  qty         Int     @default(1)
+  unitPrice   Int
+  total       Int
+}
+
+model Payment {
+  id            String   @id @default(cuid())
+  invoiceId     String
+  invoice       Invoice  @relation(fields: [invoiceId], references: [id])
+  amount        Int
+  feeAmount     Int      @default(0)
+  method        String
+  channel       String
+  bankAccount   String?
+  reference     String?  @unique
+  recordedBy    String?
+  paidAt        DateTime @default(now())
+  note          String?
+  createdAt     DateTime @default(now())
+}
+
+model PgTransaction {
+  id           String    @id @default(cuid())
+  provider     String    @default("TRIPAY")
+  invoiceId    String
+  invoice      Invoice   @relation(fields: [invoiceId], references: [id])
+  merchantRef  String    @unique
+  externalRef  String    @unique
+  channel      String
+  channelName  String?
+  payCode      String?
+  checkoutUrl  String?
+  amount       Int
+  feeMerchant  Int       @default(0)
+  feeCustomer  Int       @default(0)
+  netAmount    Int
+  status       String    @default("UNPAID")
+  rawPayload   Json?
+  expiredAt    DateTime?
+  paidAt       DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model WaTemplate {
+  id          String        @id @default(cuid())
+  triggerType WaTriggerType @unique
+  title       String
+  body        String
+  defaultBody String
+  isActive    Boolean       @default(true)
+  updatedAt   DateTime      @updatedAt
+}
+
+model WaLog {
+  id         String   @id @default(cuid())
+  gateway    String   @default("FONNTE")
+  phone      String
+  message    String
+  status     String   @default("QUEUED")
+  errorMsg   String?
+  externalId String?
+  sentAt     DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([status, createdAt])
+}
+
+model SystemSetting {
+  id                    String   @id @default("default")
+  companyName           String   @default("MOMO NETWORK")
+  companySlogan         String   @default("Solusi Internet Cepat & Stabil")
+  companyAddress        String   @default("")
+  csWhatsapp            String   @default("")
+  invoiceSignerName     String   @default("Admin Keuangan")
+  invoiceSignerRole     String   @default("Finance")
+  invoiceFooter         String   @default("Terima kasih atas kepercayaan Anda.")
+  invoiceWatermark      String   @default("LUNAS")
+  portalInfoBanner      String   @default("Selamat datang di Portal Pelanggan.")
+  portalLoginMode       String   @default("NO_PASS_WEB_OTP")
+  tripayEnv             String   @default("sandbox")
+  tripayMerchantCode    String?
+  tripayApiKeyEnc       String?
+  tripayPrivateKeyEnc   String?
+  fonnteTokenEnc        String?
+  fonnteDelaySeconds    Int      @default(3)
+  telegramGroupId       String?
+  telegramBotTokenEnc   String?
+  hotspotName           String   @default("MOMO HOTSPOT")
+  hotspotDnsName        String   @default("hotspot.momonet.id")
+  genieacsNbiUrl        String   @default("http://172.25.0.1:7557")
+  adminWhitelistIp      String?
+  updatedAt             DateTime @updatedAt
+}
+
+// === Entitas Phase 2–4 ===
+model VoucherProfile {
+  id             String         @id @default(cuid())
+  name           String
+  radiusGroup    String         @unique
+  rateLimit      String
+  sharedUsers    Int            @default(1)
+  quotaMb        Int?
+  durationMin    Int?
+  activeDays     Int            @default(1)
+  hpp            Int            @default(0)
+  commission     Int            @default(0)
+  price          Int
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  vouchers       Voucher[]
+  voucherBatches VoucherBatch[]
+}
+
+model VoucherBatch {
+  id         String         @id @default(cuid())
+  batchCode  String         @unique
+  profileId  String
+  profile    VoucherProfile @relation(fields: [profileId], references: [id])
+  mitraId    String?
+  mitra      Mitra?         @relation(fields: [mitraId], references: [id])
+  nasId      String?
+  nas        NasDevice?     @relation(fields: [nasId], references: [id])
+  outletName String?
+  quantity   Int
+  totalHpp   Int            @default(0)
+  totalPrice Int            @default(0)
+  createdBy  String?
+  createdAt  DateTime       @default(now())
+  vouchers   Voucher[]
+}
+
+model VoucherTemplate {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  headerHtml String
+  rowHtml    String
+  footerHtml String
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Voucher {
+  id          String         @id @default(cuid())
+  code        String         @unique
+  username    String         @unique
+  password    String
+  batchId     String?
+  batch       VoucherBatch?  @relation(fields: [batchId], references: [id])
+  profileId   String
+  profile     VoucherProfile @relation(fields: [profileId], references: [id])
+  nasId       String?
+  nas         NasDevice?     @relation(fields: [nasId], references: [id])
+  mitraId     String?
+  mitra       Mitra?         @relation(fields: [mitraId], references: [id])
+  outletName  String?
+  status      String         @default("UNUSED") // UNUSED | ACTIVE | EXPIRED | REVOKED
+  macAddress  String?
+  macLocked   Boolean        @default(false)
+  activatedAt DateTime?
+  expiredAt   DateTime?
+  createdAt   DateTime       @default(now())
+
+  @@index([status, createdAt])
+}
+
+model TopupInvoice {
+  id            String    @id @default(cuid())
+  invoiceNumber String    @unique
+  mitraId       String
+  mitra         Mitra     @relation(fields: [mitraId], references: [id])
+  amount        Int
+  method        String    @default("TRANSFER_MANUAL")
+  channel       String?
+  bankAccount   String?
+  status        String    @default("UNPAID") // UNPAID | PAID | CANCELLED
+  paidAt        DateTime?
+  adminName     String?
+  note          String?
+  createdAt     DateTime  @default(now())
+}
+
+model WalletMutation {
+  id          String   @id @default(cuid())
+  mitraId     String
+  mitra       Mitra    @relation(fields: [mitraId], references: [id])
+  category    String
+  description String
+  credit      Int      @default(0)
+  debit       Int      @default(0)
+  balance     Int
+  createdAt   DateTime @default(now())
+}
+
+model Coupon {
+  id          String    @id @default(cuid())
+  name        String
+  code        String    @unique
+  discount    Int
+  minTrx      Int       @default(0)
+  validFrom   DateTime  @default(now())
+  expiredAt   DateTime?
+  usedCount   Int       @default(0)
+  createdAt   DateTime  @default(now())
+}
+
+model OperatingTransaction {
+  id          String   @id @default(cuid())
+  trxDate     DateTime @default(now())
+  category    String
+  type        String   // INCOME | EXPENSE
+  adminName   String
+  description String
+  qty         Int      @default(1)
+  total       Int
+  createdAt   DateTime @default(now())
+}
+
+model Odc {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  totalPort   Int      @default(24)
+  regionId    String?
+  region      Region?  @relation(fields: [regionId], references: [id])
+  location    String?
+  coordinates String?
+  createdAt   DateTime @default(now())
+  odps        Odp[]
+}
+
+model Odp {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  brand       String?
+  odcId       String?
+  odc         Odc?     @relation(fields: [odcId], references: [id])
+  odcPort     String?
+  totalPort   Int      @default(8)
+  usedPort    Int      @default(0)
+  regionId    String?
+  region      Region?  @relation(fields: [regionId], references: [id])
+  location    String?
+  coordinates String?
+  createdAt   DateTime @default(now())
+}
+
+model Olt {
+  id             String   @id @default(cuid())
+  name           String
+  vendor         String
+  model          String
+  type           String   @default("GPON")
+  remoteIp       String
+  snmpPort       Int      @default(161)
+  communityRead  String   @default("public")
+  communityWrite String   @default("private")
+  createdAt      DateTime @default(now())
+}
+
+model Ticket {
+  id           String        @id @default(cuid())
+  ticketNumber String        @unique
+  customerId   String
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  title        String
+  description  String?
+  priority     String        @default("MEDIUM")
+  status       String        @default("BARU")
+  technician   String?
+  createdBy    String?
+  respondedAt  DateTime?
+  resolvedAt   DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  replies      TicketReply[]
+}
+
+model TicketReply {
+  id         String   @id @default(cuid())
+  ticketId   String
+  ticket     Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderName String
+  senderType String   @default("ADMIN") // ADMIN | CLIENT
+  message    String
+  createdAt  DateTime @default(now())
+}
+
+model ClientOtp {
+  id         String    @id @default(cuid())
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  phone      String
+  codeHash   String
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+}
+
+model LibreQosSetting {
+  id                  String    @id @default("default")
+  enabled             Boolean   @default(false)
+  mode                String    @default("CSV_EXPORT") // CSV_EXPORT | API_PUSH
+  apiUrl              String?
+  apiKeyEnc           String?
+  defaultParentNode   String    @default("Core-Router")
+  disableMikrotikQueue Boolean  @default(false)
+  lastSyncAt          DateTime?
+  lastSyncStatus      String?
+  lastSyncCount       Int       @default(0)
+  updatedAt           DateTime  @updatedAt
+}

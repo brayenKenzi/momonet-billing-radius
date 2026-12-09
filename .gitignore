@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+build/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+backups/
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

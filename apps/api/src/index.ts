@@ -1,0 +1,85 @@
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import cookie from "@fastify/cookie";
+import { registerCoreRoutes } from "./routes/core.routes";
+import { registerBillingRoutes } from "./routes/billing.routes";
+import { registerSystemRoutes } from "./routes/system.routes";
+import { registerVoucherMitraRoutes } from "./routes/voucher-mitra.routes";
+import { registerPortalTicketFtthRoutes } from "./routes/portal-ticket-ftth.routes";
+import { registerNetworkAutomationRoutes } from "./routes/network-automation.routes";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    rawBodyText?: string;
+  }
+}
+
+async function bootstrap() {
+  const app = Fastify({
+    trustProxy: true,
+    logger: {
+      level: process.env.NODE_ENV === "production" ? "info" : "debug"
+    }
+  });
+
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    const str = typeof body === "string" ? body : body.toString("utf8");
+    req.rawBodyText = str;
+    if (!str) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(str));
+    } catch (err) {
+      done(err as Error, undefined);
+    }
+  });
+
+  app.addHook("onSend", async (_request, reply, payload) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    return payload;
+  });
+
+  app.setErrorHandler((err, _request, reply) => {
+    const anyErr = err as { code?: string; statusCode?: number; message?: string };
+    if (anyErr.code === "P2002") {
+      return reply.code(409).send({ error: "Data duplikat sudah terdaftar (kode/username/IP harus unik)" });
+    }
+    if (anyErr.code === "P2003") {
+      return reply.code(400).send({ error: "Referensi data terkait tidak valid atau masih dipakai" });
+    }
+    if (anyErr.code === "P2025") {
+      return reply.code(404).send({ error: "Data tidak ditemukan" });
+    }
+    if (anyErr.statusCode && anyErr.statusCode < 500) {
+      return reply.code(anyErr.statusCode).send({ error: anyErr.message || "Permintaan tidak valid" });
+    }
+    app.log.error(err);
+    return reply.code(500).send({ error: "Terjadi kesalahan internal server" });
+  });
+
+  await app.register(cors, {
+    origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",") : true,
+    credentials: true
+  });
+  await app.register(cookie);
+
+  await registerCoreRoutes(app);
+  await registerBillingRoutes(app);
+  await registerSystemRoutes(app);
+  await registerVoucherMitraRoutes(app);
+  await registerPortalTicketFtthRoutes(app);
+  await registerNetworkAutomationRoutes(app);
+
+  const port = Number(process.env.API_PORT || 4101);
+  await app.listen({ port, host: "0.0.0.0" });
+  console.log(`[API] Server berjalan di port ${port}`);
+}
+
+bootstrap().catch((err) => {
+  console.error("[API] Gagal start:", err);
+  process.exit(1);
+});

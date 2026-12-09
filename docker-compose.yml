@@ -1,0 +1,182 @@
+name: momonet-billing-radius
+
+networks:
+  billing_radius_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.25.0.0/24
+          gateway: 172.25.0.1
+
+volumes:
+  pg_data:
+  redis_data:
+  uploads_data:
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: br_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-momonet_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-momonet_secret_change_me}
+      POSTGRES_DB: postgres
+      TZ: ${TZ:-Asia/Makassar}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - billing_radius_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-momonet_admin} -d billing_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: br_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      TZ: ${TZ:-Asia/Makassar}
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - billing_radius_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  freeradius:
+    build:
+      context: ./infra/freeradius
+      dockerfile: Dockerfile
+    container_name: br_freeradius
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-Asia/Makassar}
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${POSTGRES_USER:-momonet_admin}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-momonet_secret_change_me}
+      PGDATABASE: radius_db
+    ports:
+      - "0.0.0.0:1812:1812/udp"
+      - "0.0.0.0:1813:1813/udp"
+    networks:
+      - billing_radius_net
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -x freeradius >/dev/null || pgrep -x radiusd >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: br_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      TZ: ${TZ:-Asia/Makassar}
+      API_PORT: 4101
+      BILLING_DATABASE_URL: ${BILLING_DATABASE_URL}
+      RADIUS_DATABASE_URL: ${RADIUS_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://10.10.10.7:4100}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://10.10.10.7:4100}
+      TRIPAY_ENV: ${TRIPAY_ENV:-sandbox}
+      TRIPAY_MERCHANT_CODE: ${TRIPAY_MERCHANT_CODE:-}
+      TRIPAY_API_KEY: ${TRIPAY_API_KEY:-}
+      TRIPAY_PRIVATE_KEY: ${TRIPAY_PRIVATE_KEY:-}
+      FONNTE_TOKEN: ${FONNTE_TOKEN:-}
+      FONNTE_DELAY_SECONDS: ${FONNTE_DELAY_SECONDS:-3}
+      GENIEACS_NBI_URL: ${GENIEACS_NBI_URL:-http://172.25.0.1:7557}
+    ports:
+      - "127.0.0.1:4101:4101"
+    volumes:
+      - uploads_data:/app/uploads
+    networks:
+      - billing_radius_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:4101/api/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: br_worker
+    restart: unless-stopped
+    command: ["node", "apps/api/dist/worker.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      TZ: ${TZ:-Asia/Makassar}
+      BILLING_DATABASE_URL: ${BILLING_DATABASE_URL}
+      RADIUS_DATABASE_URL: ${RADIUS_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://10.10.10.7:4100}
+      TRIPAY_ENV: ${TRIPAY_ENV:-sandbox}
+      TRIPAY_MERCHANT_CODE: ${TRIPAY_MERCHANT_CODE:-}
+      TRIPAY_API_KEY: ${TRIPAY_API_KEY:-}
+      TRIPAY_PRIVATE_KEY: ${TRIPAY_PRIVATE_KEY:-}
+      FONNTE_TOKEN: ${FONNTE_TOKEN:-}
+      FONNTE_DELAY_SECONDS: ${FONNTE_DELAY_SECONDS:-3}
+      GENIEACS_NBI_URL: ${GENIEACS_NBI_URL:-http://172.25.0.1:7557}
+    volumes:
+      - uploads_data:/app/uploads
+    networks:
+      - billing_radius_net
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: br_web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      TZ: ${TZ:-Asia/Makassar}
+      PORT: 4100
+      HOSTNAME: 0.0.0.0
+      INTERNAL_API_URL: http://api:4101
+    ports:
+      - "0.0.0.0:4100:4100"
+    networks:
+      - billing_radius_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4100/login >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5

@@ -1,0 +1,1147 @@
+import { FastifyInstance } from "fastify";
+import { changePasswordSchema, loginSchema, nasDeviceSchema, serviceProfileSchema, createSubscriptionSchema, billingSettingSchema } from "@momonet/shared";
+import { prisma, getRadiusPool, getRedis } from "../lib/db";
+import { decryptSecret, encryptSecret, hashPassword, hashToken, signJwt, verifyPassword } from "../lib/crypto";
+import { requireAuth, requirePermission } from "../lib/auth";
+import { createRateLimiter } from "../lib/rate-limit";
+import {
+  closeStaleSession,
+  getActiveSessionForUser,
+  listOfflineSessions,
+  listOnlineSessions,
+  removeNasFromRadius,
+  removeSubscriptionFromRadius,
+  syncNasToRadius,
+  syncProfileToRadius,
+  syncSubscriptionToRadius
+} from "../services/radius-sync.service";
+import {
+  calculatePpnAmount,
+  calculateProrataAmount,
+  computeNextIsolateDate,
+  generateInvoiceNumber,
+  isolateSubscription,
+  unisolateSubscription
+} from "../services/billing.service";
+import { enqueueCoaDisconnect } from "../lib/queues";
+import { queueTriggerNotification } from "../services/fonnte.service";
+
+export function escapeMikrotikString(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, " ");
+}
+
+export function formatMikrotikSecretLine(params: {
+  username: string;
+  password: string;
+  serviceCategory?: string;
+  profileName: string;
+  customerName: string;
+  staticIp?: string | null;
+}): string {
+  const service =
+    params.serviceCategory === "HOTSPOT"
+      ? "hotspot"
+      : params.serviceCategory === "DHCP"
+        ? "any"
+        : "pppoe";
+  const remotePart = params.staticIp ? ` remote-address="${escapeMikrotikString(params.staticIp)}"` : "";
+  return `/ppp secret add name="${escapeMikrotikString(params.username)}" password="${escapeMikrotikString(params.password)}" service=${service} profile="${escapeMikrotikString(params.profileName)}"${remotePart} comment="${escapeMikrotikString(params.customerName)}"`;
+}
+
+export async function registerCoreRoutes(app: FastifyInstance) {
+  // Healthcheck (Publik terbatas)
+  app.get("/api/health", async () => {
+    let dbOk = false;
+    let radiusDbOk = false;
+    let redisOk = false;
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+    try {
+      await getRadiusPool().query("SELECT 1");
+      radiusDbOk = true;
+    } catch {
+      radiusDbOk = false;
+    }
+    try {
+      const pong = await getRedis().ping();
+      redisOk = pong === "PONG";
+    } catch {
+      redisOk = false;
+    }
+    return {
+      status: dbOk && radiusDbOk && redisOk ? "ok" : "degraded",
+      timestamp: new Date().toISOString(),
+      services: { billingDb: dbOk, radiusDb: radiusDbOk, redis: redisOk }
+    };
+  });
+
+  // Auth Login (rate-limited: max 15 percobaan / 15 menit per IP)
+  app.post(
+    "/api/auth/login",
+    {
+      preHandler: [
+        createRateLimiter({ keyPrefix: "admin_login", maxRequests: 15, windowSeconds: 900 })
+      ]
+    },
+    async (request, reply) => {
+    const parsed = loginSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Input tidak valid" });
+    }
+    const { username, password } = parsed.data;
+    const user = await prisma.user.findUnique({
+      where: { username },
+      include: { role: true }
+    });
+    if (!user || !user.isActive || !verifyPassword(password, user.passwordHash)) {
+      return reply.code(401).send({ error: "Username atau password salah" });
+    }
+
+    const token = signJwt({ sub: user.id, username: user.username, role: user.role.name });
+    const expiresAt = new Date(Date.now() + 7 * 86400 * 1000);
+    await prisma.userSession.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashToken(token),
+        deviceInfo: request.headers["user-agent"]?.slice(0, 120) || "Web Browser",
+        ipAddress: request.ip,
+        expiresAt
+      }
+    });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: new Date(), lastLoginIp: request.ip }
+    });
+    await prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        actorName: user.fullName,
+        ipAddress: request.ip,
+        action: "LOGIN",
+        detail: `Login berhasil sebagai ${user.role.name}`
+      }
+    });
+
+    reply.setCookie("br_token", token, {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      maxAge: 7 * 86400
+    });
+
+    return {
+      token,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        username: user.username,
+        role: user.role.name,
+        permissions: user.role.permissions
+      }
+    };
+  });
+
+  app.post("/api/auth/logout", { preHandler: [requireAuth] }, async (request, reply) => {
+    if (request.authUser) {
+      await prisma.userSession.deleteMany({ where: { id: request.authUser.sessionId } });
+    }
+    reply.clearCookie("br_token", { path: "/" });
+    return { ok: true };
+  });
+
+  app.get("/api/auth/me", { preHandler: [requireAuth] }, async (request) => {
+    return { user: request.authUser };
+  });
+
+  app.post("/api/auth/change-password", { preHandler: [requireAuth] }, async (request, reply) => {
+    const parsed = changePasswordSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Password tidak valid" });
+    }
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: request.authUser!.id } });
+    if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
+      return reply.code(400).send({ error: "Password lama tidak sesuai" });
+    }
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: hashPassword(parsed.data.newPassword) }
+    });
+    return { ok: true };
+  });
+
+  // Dashboard (/home)
+  app.get("/api/dashboard", { preHandler: [requireAuth] }, async (request) => {
+    const q = (request.query || {}) as { year?: string; month?: string };
+    const now = new Date();
+    const selectedYear = Math.min(2100, Math.max(2020, Number(q.year) || now.getFullYear()));
+    const selectedMonth = Math.min(12, Math.max(1, Number(q.month) || now.getMonth() + 1));
+
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfMonth = new Date(selectedYear, selectedMonth - 1, 1);
+    const endOfMonth = new Date(selectedYear, selectedMonth, 1);
+    const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
+
+    const [
+      todayInvoiceAgg,
+      monthPayments,
+      todayExpenseAgg,
+      monthExpenses,
+      isolatedCount,
+      activeSubCount,
+      totalSubscriptions,
+      totalVouchers,
+      nasCount,
+      recentLogs,
+      onlineSessions,
+      soldVouchersToday,
+      soldVouchersMonth,
+      allVoucherUsernames
+    ] = await Promise.all([
+      prisma.payment.aggregate({
+        _sum: { amount: true },
+        where: { paidAt: { gte: startOfDay } }
+      }),
+      prisma.payment.findMany({
+        select: { amount: true, paidAt: true },
+        where: { paidAt: { gte: startOfMonth, lt: endOfMonth } }
+      }),
+      prisma.operatingTransaction.aggregate({
+        _sum: { total: true },
+        where: { type: "EXPENSE", trxDate: { gte: startOfDay } }
+      }),
+      prisma.operatingTransaction.findMany({
+        select: { total: true, trxDate: true },
+        where: { type: "EXPENSE", trxDate: { gte: startOfMonth, lt: endOfMonth } }
+      }),
+      prisma.subscription.count({ where: { status: "ISOLATED" } }),
+      prisma.subscription.count({ where: { status: "ACTIVE" } }),
+      prisma.subscription.count(),
+      prisma.voucher.count(),
+      prisma.nasDevice.count({ where: { isActive: true } }),
+      prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 8 }),
+      listOnlineSessions(500).catch(() => []),
+      prisma.voucher.findMany({
+        where: { status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfDay } },
+        include: { profile: { select: { price: true } } }
+      }),
+      prisma.voucher.findMany({
+        where: { status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfMonth, lt: endOfMonth } },
+        include: { profile: { select: { price: true } } }
+      }),
+      prisma.voucher.findMany({ select: { username: true } })
+    ]);
+
+    const voucherSet = new Set(allVoucherUsernames.map((v) => v.username));
+    const voucherOnline = onlineSessions.filter((s) => voucherSet.has(s.username)).length;
+    const pppoeOnline = onlineSessions.length - voucherOnline;
+    const voucherIncome = soldVouchersToday.reduce((sum, v) => sum + v.profile.price, 0);
+
+    const dailyIncome = new Array<number>(daysInMonth).fill(0);
+    const dailyExpense = new Array<number>(daysInMonth).fill(0);
+
+    for (const p of monthPayments) {
+      const idx = new Date(p.paidAt).getDate() - 1;
+      if (idx >= 0 && idx < daysInMonth) dailyIncome[idx] += p.amount;
+    }
+    for (const v of soldVouchersMonth) {
+      if (!v.activatedAt) continue;
+      const idx = new Date(v.activatedAt).getDate() - 1;
+      if (idx >= 0 && idx < daysInMonth) dailyIncome[idx] += v.profile.price;
+    }
+    for (const ex of monthExpenses) {
+      const idx = new Date(ex.trxDate).getDate() - 1;
+      if (idx >= 0 && idx < daysInMonth) dailyExpense[idx] += ex.total;
+    }
+
+    const dailyChart = Array.from({ length: daysInMonth }, (_, i) => ({
+      day: i + 1,
+      label: String(i + 1).padStart(2, "0"),
+      income: dailyIncome[i],
+      expense: dailyExpense[i]
+    }));
+
+    const monthIncome = dailyIncome.reduce((a, b) => a + b, 0);
+    const monthExpense = dailyExpense.reduce((a, b) => a + b, 0);
+
+    return {
+      today: {
+        voucherIncome,
+        invoiceIncome: todayInvoiceAgg._sum.amount || 0,
+        expense: todayExpenseAgg._sum.total || 0,
+        voucherOnline,
+        pppoeOnline,
+        isolatedCustomers: isolatedCount
+      },
+      month: {
+        year: selectedYear,
+        month: selectedMonth,
+        totalIncome: monthIncome,
+        totalExpense: monthExpense,
+        totalProfit: monthIncome - monthExpense
+      },
+      dailyChart,
+      summary: {
+        activeSubscriptions: activeSubCount,
+        totalSubscriptions,
+        totalVouchers,
+        totalOnlineSessions: onlineSessions.length,
+        nasCount
+      },
+      recentLogs
+    };
+  });
+
+  // Router / NAS MikroTik (/servernas)
+  app.get("/api/routers", { preHandler: [requirePermission("router.view")] }, async () => {
+    const rows = await prisma.nasDevice.findMany({ orderBy: { createdAt: "desc" } });
+    return rows.map((r) => ({
+      ...r,
+      secretEnc: undefined,
+      secretMasked: "••••••••"
+    }));
+  });
+
+  app.post("/api/routers", { preHandler: [requirePermission("router.create")] }, async (request, reply) => {
+    const parsed = nasDeviceSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data router tidak valid" });
+    }
+    const d = parsed.data;
+    const plainSecret = d.secret || "momonet_radius_secret";
+    const created = await prisma.nasDevice.create({
+      data: {
+        name: d.name,
+        connectionType: d.connectionType,
+        ipAddress: d.ipAddress,
+        secretEnc: encryptSecret(plainSecret),
+        coaPort: d.coaPort,
+        routerOsVersion: d.routerOsVersion,
+        snmpCommunity: d.snmpCommunity || null,
+        isActive: d.isActive,
+        description: d.description || null
+      }
+    });
+
+    await syncNasToRadius({
+      ipAddress: created.ipAddress,
+      name: created.name,
+      secretPlain: plainSecret,
+      isActive: created.isActive
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: request.authUser?.id,
+        actorName: request.authUser?.fullName || "Admin",
+        ipAddress: request.ip,
+        action: "CREATE_ROUTER",
+        detail: `Tambah NAS MikroTik ${created.name} (${created.ipAddress})`
+      }
+    });
+
+    return reply.code(201).send({ ...created, secretEnc: undefined, secretMasked: "••••••••" });
+  });
+
+  app.get("/api/routers/:id/script", { preHandler: [requirePermission("router.script")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const nas = await prisma.nasDevice.findUnique({ where: { id } });
+    if (!nas) return reply.code(404).send({ error: "Router tidak ditemukan" });
+    const secret = decryptSecret(nas.secretEnc);
+    const radiusServerIp = process.env.RADIUS_PUBLIC_OR_VPN_IP || "10.10.10.7";
+
+    const script = [
+      `# Konfigurasi MikroTik ${nas.routerOsVersion.toUpperCase()} untuk ${nas.name}`,
+      `/radius add service=ppp,hotspot address=${radiusServerIp} secret="${secret}" timeout=3000ms`,
+      `/radius incoming set accept=yes port=${nas.coaPort}`,
+      `/ppp aaa set use-radius=yes accounting=yes interim-update=00:05:00`,
+      `/ip hotspot profile set [find] use-radius=yes radius-accounting=yes radius-interim-update=00:05:00`,
+      `/ip firewall filter add chain=forward src-address-list=ISOLIR action=drop comment="Blokir trafik pelanggan terisolir"`,
+      `/ip firewall nat add chain=dstnat protocol=tcp dst-port=80,443 src-address-list=ISOLIR action=redirect to-ports=8080 comment="Redirect halaman isolir (opsional)"`
+    ].join("\n");
+
+    return { router: nas.name, script };
+  });
+
+  app.put("/api/routers/:id", { preHandler: [requirePermission("router.update")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = nasDeviceSchema.partial().safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data router tidak valid" });
+    }
+    const existing = await prisma.nasDevice.findUnique({ where: { id } });
+    if (!existing) return reply.code(404).send({ error: "Router tidak ditemukan" });
+
+    const d = parsed.data;
+    const updated = await prisma.nasDevice.update({
+      where: { id },
+      data: {
+        ...(d.name !== undefined ? { name: d.name } : {}),
+        ...(d.connectionType !== undefined ? { connectionType: d.connectionType } : {}),
+        ...(d.ipAddress !== undefined ? { ipAddress: d.ipAddress } : {}),
+        ...(d.secret && d.secret.trim() ? { secretEnc: encryptSecret(d.secret.trim()) } : {}),
+        ...(d.coaPort !== undefined ? { coaPort: d.coaPort } : {}),
+        ...(d.routerOsVersion !== undefined ? { routerOsVersion: d.routerOsVersion } : {}),
+        ...(d.snmpCommunity !== undefined ? { snmpCommunity: d.snmpCommunity } : {}),
+        ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
+        ...(d.description !== undefined ? { description: d.description } : {})
+      }
+    });
+
+    if (existing.ipAddress !== updated.ipAddress) {
+      await removeNasFromRadius(existing.ipAddress);
+    }
+    await syncNasToRadius({
+      ipAddress: updated.ipAddress,
+      name: updated.name,
+      secretPlain: d.secret && d.secret.trim() ? d.secret.trim() : decryptSecret(updated.secretEnc),
+      isActive: updated.isActive
+    });
+
+    return { ...updated, secretEnc: undefined, secretMasked: "••••••••" };
+  });
+
+  app.delete("/api/routers/:id", { preHandler: [requirePermission("router.delete")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const nas = await prisma.nasDevice.findUnique({ where: { id } });
+    if (!nas) return reply.code(404).send({ error: "Router tidak ditemukan" });
+    await prisma.nasDevice.delete({ where: { id } });
+    await removeNasFromRadius(nas.ipAddress);
+    return { ok: true };
+  });
+
+  // Service Profiles (/profile/langganan)
+  app.get("/api/profiles", { preHandler: [requirePermission("langganan.view")] }, async () => {
+    return prisma.serviceProfile.findMany({
+      include: { _count: { select: { subscriptions: true } } },
+      orderBy: { price: "asc" }
+    });
+  });
+
+  app.post("/api/profiles", { preHandler: [requirePermission("langganan.create")] }, async (request, reply) => {
+    const parsed = serviceProfileSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data profile tidak valid" });
+    }
+    const d = parsed.data;
+    const profile = await prisma.serviceProfile.create({ data: d });
+    await syncProfileToRadius({
+      radiusGroup: profile.radiusGroup,
+      rateLimit: profile.rateLimit,
+      framedPool: profile.framedPool,
+      sharedUsers: profile.sharedUsers
+    });
+    return reply.code(201).send(profile);
+  });
+
+  app.put("/api/profiles/:id", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = serviceProfileSchema.partial().safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data profile tidak valid" });
+    }
+    const updated = await prisma.serviceProfile.update({ where: { id }, data: parsed.data });
+    await syncProfileToRadius({
+      radiusGroup: updated.radiusGroup,
+      rateLimit: updated.rateLimit,
+      framedPool: updated.framedPool,
+      sharedUsers: updated.sharedUsers
+    });
+    return updated;
+  });
+
+  app.delete("/api/profiles/:id", { preHandler: [requirePermission("langganan.delete")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const count = await prisma.subscription.count({ where: { profileId: id } });
+    if (count > 0) {
+      return reply.code(400).send({ error: "Profile masih digunakan oleh pelanggan aktif" });
+    }
+    await prisma.serviceProfile.delete({ where: { id } });
+    return { ok: true };
+  });
+
+  // Subscriptions (/langganan)
+  app.get("/api/subscriptions/summary", { preHandler: [requirePermission("langganan.view")] }, async () => {
+    const now = new Date();
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const [total, psbThisMonth, inactive, isolated, onlineSessions] = await Promise.all([
+      prisma.subscription.count(),
+      prisma.subscription.count({ where: { installDate: { gte: startOfMonth } } }),
+      prisma.subscription.count({ where: { status: { in: ["SUSPENDED", "TERMINATED"] } } }),
+      prisma.subscription.count({ where: { status: "ISOLATED" } }),
+      listOnlineSessions(500).catch(() => [])
+    ]);
+    return { total, psbThisMonth, inactive, isolated, online: onlineSessions.length };
+  });
+
+  app.get("/api/subscriptions/export-secret", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const q = (request.query || {}) as { nasId?: string };
+    const rows = await prisma.subscription.findMany({
+      where: {
+        status: { not: "TERMINATED" },
+        ...(q.nasId && q.nasId !== "ALL" ? { nasId: q.nasId } : {})
+      },
+      include: { profile: true, customer: true },
+      orderBy: { serviceNumber: "desc" }
+    });
+    const lines = [
+      `# Export Secret PPPoE/Hotspot MomoNet RADIUS (${rows.length} akun)`,
+      ...rows.map((r) =>
+        formatMikrotikSecretLine({
+          username: r.username,
+          password: decryptSecret(r.passwordEnc),
+          serviceCategory: r.serviceCategory,
+          profileName: r.profile.name,
+          customerName: r.customer.name,
+          staticIp: r.staticIp
+        })
+      )
+    ];
+    return { count: rows.length, script: lines.join("\n") };
+  });
+
+  app.get("/api/subscriptions", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const q = (request.query || {}) as {
+      status?: string;
+      search?: string;
+      profileId?: string;
+      tierType?: string;
+      nasId?: string;
+      regionId?: string;
+      mitraId?: string;
+    };
+    const where: Record<string, unknown> = {};
+    const now = new Date();
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    if (q.status && q.status !== "ALL") {
+      switch (q.status) {
+        case "PPP":
+        case "DHCP":
+        case "HOTSPOT":
+          where.serviceCategory = q.status;
+          break;
+        case "PSB_THIS_MONTH":
+          where.installDate = { gte: startOfMonth };
+          break;
+        case "ACTIVE":
+        case "TERMINATED":
+          where.status = q.status;
+          break;
+        case "NON_AKTIF":
+        case "SUSPENDED":
+          where.status = { in: ["SUSPENDED", "TERMINATED"] };
+          break;
+        case "ISOLATED":
+          where.status = "ISOLATED";
+          break;
+        case "ISOLIR_SYSTEM":
+          where.status = "ISOLATED";
+          where.manualIsolated = false;
+          break;
+        case "ISOLIR_MANUAL":
+          where.status = "ISOLATED";
+          where.manualIsolated = true;
+          break;
+        case "PRABAYAR":
+        case "PASCABAYAR":
+          where.billingType = q.status;
+          break;
+        case "SIKLUS_PROFILE":
+        case "SIKLUS_TETAP":
+        case "SIKLUS_BULAN":
+          where.billingCycle = q.status;
+          break;
+        default:
+          where.status = q.status;
+          break;
+      }
+    }
+
+    if (q.profileId && q.profileId !== "ALL") where.profileId = q.profileId;
+    if (q.nasId && q.nasId !== "ALL") where.nasId = q.nasId;
+    if (q.regionId && q.regionId !== "ALL") where.regionId = q.regionId;
+    if (q.mitraId && q.mitraId !== "ALL") {
+      where.mitraId = q.mitraId === "SYSTEM" ? null : q.mitraId;
+    }
+    if (q.tierType && q.tierType !== "ALL") {
+      where.profile = { tierType: q.tierType };
+    }
+
+    if (q.search && q.search.trim()) {
+      const term = q.search.trim();
+      where.OR = [
+        { username: { contains: term, mode: "insensitive" } },
+        { serviceNumber: { contains: term, mode: "insensitive" } },
+        { staticIp: { contains: term, mode: "insensitive" } },
+        { macAddress: { contains: term, mode: "insensitive" } },
+        { installAddress: { contains: term, mode: "insensitive" } },
+        { customer: { name: { contains: term, mode: "insensitive" } } },
+        { customer: { phone: { contains: term, mode: "insensitive" } } }
+      ];
+    }
+
+    const [rows, onlineSessions] = await Promise.all([
+      prisma.subscription.findMany({
+        where,
+        include: { customer: true, nas: true, profile: true, region: true, mitra: true },
+        orderBy: { serviceNumber: "desc" }
+      }),
+      listOnlineSessions(500).catch(() => [])
+    ]);
+
+    const onlineMap = new Map(onlineSessions.map((s) => [s.username, s]));
+    return rows.map((r) => {
+      const sess = onlineMap.get(r.username);
+      return {
+        ...r,
+        passwordEnc: undefined,
+        passwordMasked: "•••••••••••",
+        isOnline: Boolean(sess),
+        activeIp: sess?.framedipaddress || r.staticIp || null,
+        activeMac: sess?.callingstationid || r.macAddress || null
+      };
+    });
+  });
+
+  app.get("/api/subscriptions/:id/secret", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const sub = await prisma.subscription.findUnique({ where: { id } });
+    if (!sub) return reply.code(404).send({ error: "Langganan tidak ditemukan" });
+    return {
+      id: sub.id,
+      username: sub.username,
+      password: decryptSecret(sub.passwordEnc)
+    };
+  });
+
+  app.post("/api/subscriptions/bulk", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
+    const b = (request.body || {}) as {
+      ids?: string[];
+      action?: string;
+      value?: string | null;
+    };
+    const ids = Array.isArray(b.ids) ? Array.from(new Set(b.ids.filter(Boolean))) : [];
+    if (ids.length === 0 || ids.length > 200) {
+      return reply.code(400).send({ error: "Pilih 1 sampai 200 pelanggan terlebih dahulu" });
+    }
+    if (!b.action) {
+      return reply.code(400).send({ error: "Aksi massal wajib dipilih" });
+    }
+
+    if (b.action === "DELETE") {
+      const perms = request.authUser?.permissions || [];
+      if (!perms.includes("*") && !perms.includes("langganan.delete")) {
+        return reply.code(403).send({ error: "Tidak memiliki izin hapus langganan" });
+      }
+      const subs = await prisma.subscription.findMany({ where: { id: { in: ids } } });
+      await prisma.$transaction(async (tx) => {
+        await tx.payment.deleteMany({ where: { invoice: { subscriptionId: { in: ids } } } });
+        await tx.pgTransaction.deleteMany({ where: { invoice: { subscriptionId: { in: ids } } } });
+        await tx.invoice.deleteMany({ where: { subscriptionId: { in: ids } } });
+        await tx.subscription.deleteMany({ where: { id: { in: ids } } });
+      });
+      await Promise.all(subs.map((s) => removeSubscriptionFromRadius(s.username).catch(() => null)));
+      await prisma.auditLog.create({
+        data: {
+          userId: request.authUser?.id,
+          actorName: request.authUser?.fullName || "Admin",
+          ipAddress: request.ip,
+          action: "BULK_DELETE_SUBSCRIPTION",
+          detail: `Hapus massal ${subs.length} pelanggan`
+        }
+      });
+      return { ok: true, affected: subs.length };
+    }
+
+    const subs = await prisma.subscription.findMany({
+      where: { id: { in: ids } },
+      include: { profile: true }
+    });
+    if (subs.length === 0) return reply.code(404).send({ error: "Data pelanggan tidak ditemukan" });
+
+    const actor = request.authUser?.fullName || "Admin";
+    let affected = 0;
+
+    switch (b.action) {
+      case "ISOLIR_MANUAL":
+        for (const s of subs) {
+          await isolateSubscription(s.id, true, actor);
+          affected++;
+        }
+        break;
+      case "BUKA_ISOLIR":
+        for (const s of subs) {
+          await unisolateSubscription(s.id, actor);
+          affected++;
+        }
+        break;
+      case "SET_ACTIVE":
+        await prisma.subscription.updateMany({
+          where: { id: { in: ids } },
+          data: { status: "ACTIVE", manualIsolated: false }
+        });
+        for (const s of subs) {
+          await syncSubscriptionToRadius({
+            username: s.username,
+            passwordPlain: decryptSecret(s.passwordEnc),
+            radiusGroup: s.profile.radiusGroup,
+            status: "ACTIVE",
+            staticIp: s.staticIp,
+            addressList: s.addressList
+          });
+        }
+        affected = subs.length;
+        break;
+      case "SET_INACTIVE":
+        await prisma.subscription.updateMany({
+          where: { id: { in: ids } },
+          data: { status: "SUSPENDED" }
+        });
+        for (const s of subs) {
+          await syncSubscriptionToRadius({
+            username: s.username,
+            passwordPlain: decryptSecret(s.passwordEnc),
+            radiusGroup: s.profile.radiusGroup,
+            status: "SUSPENDED",
+            staticIp: s.staticIp,
+            addressList: s.addressList
+          });
+        }
+        affected = subs.length;
+        break;
+      case "CHANGE_REGION":
+        await prisma.subscription.updateMany({
+          where: { id: { in: ids } },
+          data: { regionId: b.value || null }
+        });
+        affected = subs.length;
+        break;
+      case "CHANGE_ROUTER":
+        if (!b.value) return reply.code(400).send({ error: "Router tujuan wajib dipilih" });
+        await prisma.subscription.updateMany({
+          where: { id: { in: ids } },
+          data: { nasId: b.value }
+        });
+        affected = subs.length;
+        break;
+      case "SET_ADDRESS_LIST":
+        await prisma.subscription.updateMany({
+          where: { id: { in: ids } },
+          data: { addressList: b.value || null }
+        });
+        for (const s of subs) {
+          await syncSubscriptionToRadius({
+            username: s.username,
+            passwordPlain: decryptSecret(s.passwordEnc),
+            radiusGroup: s.profile.radiusGroup,
+            status: s.status,
+            staticIp: s.staticIp,
+            addressList: b.value || null
+          });
+        }
+        affected = subs.length;
+        break;
+      case "CHANGE_CYCLE":
+        if (!b.value || !["SIKLUS_PROFILE", "SIKLUS_TETAP", "SIKLUS_BULAN"].includes(b.value)) {
+          return reply.code(400).send({ error: "Siklus tagihan tidak valid" });
+        }
+        await prisma.subscription.updateMany({
+          where: { id: { in: ids } },
+          data: { billingCycle: b.value as "SIKLUS_PROFILE" | "SIKLUS_TETAP" | "SIKLUS_BULAN" }
+        });
+        affected = subs.length;
+        break;
+      case "CHANGE_BILLING_TYPE":
+        if (!b.value || !["PRABAYAR", "PASCABAYAR"].includes(b.value)) {
+          return reply.code(400).send({ error: "Jenis tagihan tidak valid" });
+        }
+        await prisma.subscription.updateMany({
+          where: { id: { in: ids } },
+          data: { billingType: b.value as "PRABAYAR" | "PASCABAYAR" }
+        });
+        affected = subs.length;
+        break;
+      default:
+        return reply.code(400).send({ error: "Aksi massal tidak dikenali" });
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: request.authUser?.id,
+        actorName: actor,
+        ipAddress: request.ip,
+        action: `BULK_${b.action}`,
+        detail: `Aksi massal ${b.action} pada ${affected} pelanggan`
+      }
+    });
+
+    return { ok: true, affected };
+  });
+
+  app.post("/api/subscriptions", { preHandler: [requirePermission("langganan.create")] }, async (request, reply) => {
+    const parsed = createSubscriptionSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data langganan tidak valid" });
+    }
+    const d = parsed.data;
+    const [profile, nas, billingSetting] = await Promise.all([
+      prisma.serviceProfile.findUnique({ where: { id: d.profileId } }),
+      prisma.nasDevice.findUnique({ where: { id: d.nasId } }),
+      prisma.billingSetting.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } })
+    ]);
+    if (!profile || !nas) {
+      return reply.code(400).send({ error: "Profile atau Router NAS tidak ditemukan" });
+    }
+
+    const activeDate = d.activeDate ? new Date(d.activeDate) : new Date();
+    const isolateDate = computeNextIsolateDate({
+      baseDate: activeDate,
+      cycle: d.billingCycle,
+      activeDays: profile.activeDays,
+      monthlyIsolateDay: billingSetting.monthlyIsolateDay
+    });
+
+    const serviceNumber = `SVC-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+    const customerCode = d.customerCode || `CUST-${Date.now().toString().slice(-6)}`;
+    const finalUsername = billingSetting.usernameSuffix
+      ? `${d.username}${billingSetting.usernameSuffix}`
+      : d.username;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.create({
+        data: {
+          customerCode,
+          name: d.customerName,
+          phone: d.phone,
+          address: d.installAddress,
+          coordinates: d.coordinates || null
+        }
+      });
+
+      const sub = await tx.subscription.create({
+        data: {
+          serviceNumber,
+          customerId: customer.id,
+          nasId: nas.id,
+          profileId: profile.id,
+          regionId: d.regionId || null,
+          mitraId: d.mitraId || null,
+          serviceCategory: d.serviceCategory,
+          username: finalUsername,
+          passwordEnc: encryptSecret(d.password),
+          staticIp: d.staticIp || null,
+          macAddress: d.macAddress || null,
+          addressList: d.addressList || null,
+          installAddress: d.installAddress,
+          coordinates: d.coordinates || null,
+          billingCycle: d.billingCycle,
+          billingType: d.billingType,
+          status: "ACTIVE",
+          applyPpn: d.applyPpn,
+          installDate: d.installDate ? new Date(d.installDate) : new Date(),
+          activeDate,
+          isolateDate,
+          note: d.note || null
+        },
+        include: { customer: true, profile: true, nas: true }
+      });
+
+      let firstInvoice = null;
+      if (d.generateFirstInvoice) {
+        const subtotal = d.applyProrata
+          ? calculateProrataAmount(profile.price, activeDate, isolateDate)
+          : profile.price;
+        const ppnAmount = calculatePpnAmount(subtotal, d.applyPpn, billingSetting.ppnRate);
+        const totalAmount = subtotal + ppnAmount;
+        firstInvoice = await tx.invoice.create({
+          data: {
+            invoiceNumber: generateInvoiceNumber(activeDate),
+            subscriptionId: sub.id,
+            periodStart: activeDate,
+            periodEnd: isolateDate,
+            dueDate: isolateDate,
+            subtotal,
+            ppnAmount,
+            totalAmount,
+            status: "UNPAID",
+            items: {
+              create: [
+                {
+                  description: `Langganan ${profile.name}${d.applyProrata ? " (Prorata)" : ""}`,
+                  qty: 1,
+                  unitPrice: subtotal,
+                  total: subtotal
+                }
+              ]
+            }
+          }
+        });
+      }
+
+      return { sub, firstInvoice };
+    });
+
+    await syncSubscriptionToRadius({
+      username: created.sub.username,
+      passwordPlain: d.password,
+      radiusGroup: profile.radiusGroup,
+      status: "ACTIVE",
+      staticIp: d.staticIp,
+      addressList: d.addressList
+    });
+
+    const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+    await queueTriggerNotification({
+      triggerType: "REGISTRASI",
+      phone: created.sub.customer.phone,
+      variables: {
+        nama: created.sub.customer.name,
+        id_pelanggan: created.sub.serviceNumber,
+        paket: profile.name,
+        link_bayar: `${publicUrl}/billing/unpaid`
+      }
+    }).catch(() => null);
+
+    await prisma.auditLog.create({
+      data: {
+        userId: request.authUser?.id,
+        actorName: request.authUser?.fullName || "Admin",
+        ipAddress: request.ip,
+        action: "CREATE_SUBSCRIPTION",
+        detail: `Registrasi ${created.sub.customer.name} (${created.sub.username})`
+      }
+    });
+
+    return reply.code(201).send({
+      subscription: { ...created.sub, passwordEnc: undefined },
+      firstInvoice: created.firstInvoice
+    });
+  });
+
+  app.post("/api/subscriptions/:id/isolate", { preHandler: [requirePermission("langganan.isolate")] }, async (request) => {
+    const { id } = request.params as { id: string };
+    return isolateSubscription(id, true, request.authUser?.fullName || "Admin");
+  });
+
+  app.post("/api/subscriptions/:id/unisolate", { preHandler: [requirePermission("langganan.isolate")] }, async (request) => {
+    const { id } = request.params as { id: string };
+    return unisolateSubscription(id, request.authUser?.fullName || "Admin");
+  });
+
+  app.post("/api/subscriptions/:id/stop", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body || {}) as { reason?: string };
+    const sub = await prisma.subscription.findUnique({ where: { id } });
+    if (!sub) return reply.code(404).send({ error: "Langganan tidak ditemukan" });
+
+    await prisma.subscription.update({
+      where: { id },
+      data: { status: "TERMINATED" }
+    });
+    await prisma.subscriptionStop.upsert({
+      where: { subscriptionId: id },
+      update: { reason: body.reason || null, stoppedAt: new Date() },
+      create: {
+        subscriptionId: id,
+        registeredAt: sub.installDate,
+        reason: body.reason || null
+      }
+    });
+    await removeSubscriptionFromRadius(sub.username);
+    return { ok: true };
+  });
+
+  app.get("/api/subscriptions/stops", { preHandler: [requirePermission("langganan.view")] }, async () => {
+    return prisma.subscriptionStop.findMany({
+      include: { subscription: { include: { customer: true, profile: true, mitra: true } } },
+      orderBy: { stoppedAt: "desc" }
+    });
+  });
+
+  app.get("/api/subscriptions/online", { preHandler: [requirePermission("langganan.view")] }, async () => {
+    const [sessions, voucherUsers] = await Promise.all([
+      listOnlineSessions(300),
+      prisma.voucher.findMany({ select: { username: true } })
+    ]);
+    const voucherSet = new Set(voucherUsers.map((v) => v.username));
+    return sessions.filter((s) => !voucherSet.has(s.username));
+  });
+
+  app.get("/api/subscriptions/offline", { preHandler: [requirePermission("langganan.view")] }, async () => {
+    const [sessions, voucherUsers] = await Promise.all([
+      listOfflineSessions(300),
+      prisma.voucher.findMany({ select: { username: true } })
+    ]);
+    const voucherSet = new Set(voucherUsers.map((v) => v.username));
+    return sessions.filter((s) => !voucherSet.has(s.username));
+  });
+
+  app.post("/api/subscriptions/sessions/:username/kick", { preHandler: [requirePermission("langganan.kick")] }, async (request, reply) => {
+    const { username } = request.params as { username: string };
+    const sub = await prisma.subscription.findUnique({
+      where: { username },
+      include: { nas: true }
+    });
+    if (!sub) return reply.code(404).send({ error: "User tidak ditemukan" });
+    const session = await getActiveSessionForUser(username);
+    await enqueueCoaDisconnect({
+      username,
+      nasIp: session?.nasipaddress || sub.nas.ipAddress,
+      coaPort: sub.nas.coaPort,
+      secretEnc: sub.nas.secretEnc,
+      action: "DISCONNECT",
+      framedIp: session?.framedipaddress || sub.staticIp,
+      acctSessionId: session?.acctsessionid || null
+    });
+    return { ok: true, message: `Permintaan disconnect CoA/PoD untuk ${username} dimasukkan ke antrean` };
+  });
+
+  app.delete("/api/subscriptions/sessions/:radacctId", { preHandler: [requirePermission("langganan.kick")] }, async (request) => {
+    const { radacctId } = request.params as { radacctId: string };
+    await closeStaleSession(Number(radacctId));
+    return { ok: true };
+  });
+
+  // Global SET BILLING rules
+  app.get("/api/billing-settings", { preHandler: [requirePermission("langganan.view")] }, async () => {
+    return prisma.billingSetting.upsert({
+      where: { id: "default" },
+      update: {},
+      create: { id: "default" }
+    });
+  });
+
+  app.put("/api/billing-settings", { preHandler: [requirePermission("langganan.billing_rule")] }, async (request, reply) => {
+    const parsed = billingSettingSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Pengaturan tidak valid" });
+    }
+    const updated = await prisma.billingSetting.upsert({
+      where: { id: "default" },
+      update: parsed.data,
+      create: { id: "default", ...parsed.data }
+    });
+    return updated;
+  });
+
+  app.put("/api/subscriptions/:id", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const b = (request.body || {}) as {
+      customerName?: string;
+      phone?: string;
+      installAddress?: string;
+      coordinates?: string | null;
+      regionId?: string | null;
+      mitraId?: string | null;
+      nasId?: string;
+      profileId?: string;
+      serviceCategory?: "PPP" | "DHCP" | "HOTSPOT";
+      username?: string;
+      password?: string;
+      staticIp?: string | null;
+      macAddress?: string | null;
+      addressList?: string | null;
+      billingCycle?: "SIKLUS_PROFILE" | "SIKLUS_TETAP" | "SIKLUS_BULAN";
+      billingType?: "PRABAYAR" | "PASCABAYAR";
+      applyPpn?: boolean;
+      uniqueCode?: number | null;
+      activeDate?: string;
+      status?: "ACTIVE" | "ISOLATED" | "SUSPENDED" | "TERMINATED";
+      note?: string | null;
+    };
+
+    const existing = await prisma.subscription.findUnique({
+      where: { id },
+      include: { customer: true, profile: true }
+    });
+    if (!existing) return reply.code(404).send({ error: "Langganan tidak ditemukan" });
+
+    if (b.customerName || b.phone || b.installAddress || b.coordinates !== undefined) {
+      await prisma.customer.update({
+        where: { id: existing.customerId },
+        data: {
+          ...(b.customerName ? { name: b.customerName } : {}),
+          ...(b.phone ? { phone: b.phone } : {}),
+          ...(b.installAddress ? { address: b.installAddress } : {}),
+          ...(b.coordinates !== undefined ? { coordinates: b.coordinates || null } : {})
+        }
+      });
+    }
+
+    const nextUsername = b.username && b.username.trim() ? b.username.trim() : undefined;
+    const updated = await prisma.subscription.update({
+      where: { id },
+      data: {
+        ...(b.nasId ? { nasId: b.nasId } : {}),
+        ...(b.profileId ? { profileId: b.profileId } : {}),
+        ...(b.regionId !== undefined ? { regionId: b.regionId || null } : {}),
+        ...(b.mitraId !== undefined ? { mitraId: b.mitraId || null } : {}),
+        ...(b.serviceCategory ? { serviceCategory: b.serviceCategory } : {}),
+        ...(nextUsername ? { username: nextUsername } : {}),
+        ...(b.password && b.password.trim() ? { passwordEnc: encryptSecret(b.password.trim()) } : {}),
+        ...(b.staticIp !== undefined ? { staticIp: b.staticIp || null } : {}),
+        ...(b.macAddress !== undefined ? { macAddress: b.macAddress || null } : {}),
+        ...(b.addressList !== undefined ? { addressList: b.addressList || null } : {}),
+        ...(b.installAddress ? { installAddress: b.installAddress } : {}),
+        ...(b.coordinates !== undefined ? { coordinates: b.coordinates || null } : {}),
+        ...(b.billingCycle ? { billingCycle: b.billingCycle } : {}),
+        ...(b.billingType ? { billingType: b.billingType } : {}),
+        ...(b.applyPpn !== undefined ? { applyPpn: b.applyPpn } : {}),
+        ...(b.uniqueCode !== undefined ? { uniqueCode: b.uniqueCode } : {}),
+        ...(b.activeDate ? { activeDate: new Date(b.activeDate) } : {}),
+        ...(b.status ? { status: b.status } : {}),
+        ...(b.note !== undefined ? { note: b.note || null } : {})
+      },
+      include: { customer: true, profile: true, nas: true, region: true, mitra: true }
+    });
+
+    if (nextUsername && nextUsername !== existing.username) {
+      await removeSubscriptionFromRadius(existing.username);
+    }
+
+    await syncSubscriptionToRadius({
+      username: updated.username,
+      passwordPlain: b.password && b.password.trim() ? b.password.trim() : decryptSecret(updated.passwordEnc),
+      radiusGroup: updated.profile.radiusGroup,
+      status: updated.status,
+      staticIp: updated.staticIp,
+      addressList: updated.addressList
+    });
+
+    return { ...updated, passwordEnc: undefined, passwordMasked: "•••••••••••" };
+  });
+
+  app.delete("/api/subscriptions/:id", { preHandler: [requirePermission("langganan.delete")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const sub = await prisma.subscription.findUnique({ where: { id } });
+    if (!sub) return reply.code(404).send({ error: "Langganan tidak ditemukan" });
+    await prisma.$transaction(async (tx) => {
+      await tx.payment.deleteMany({ where: { invoice: { subscriptionId: id } } });
+      await tx.pgTransaction.deleteMany({ where: { invoice: { subscriptionId: id } } });
+      await tx.invoice.deleteMany({ where: { subscriptionId: id } });
+      await tx.subscription.delete({ where: { id } });
+    });
+    await removeSubscriptionFromRadius(sub.username);
+    return { ok: true };
+  });
+
+  // Regions
+  app.get("/api/regions", { preHandler: [requireAuth] }, async () => {
+    return prisma.region.findMany({ orderBy: { name: "asc" } });
+  });
+
+  app.post("/api/regions", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
+    const body = (request.body || {}) as { name?: string; description?: string };
+    if (!body.name || !body.name.trim()) {
+      return reply.code(400).send({ error: "Nama wilayah wajib diisi" });
+    }
+    const created = await prisma.region.create({
+      data: { name: body.name.trim(), description: body.description || null }
+    });
+    return reply.code(201).send(created);
+  });
+}

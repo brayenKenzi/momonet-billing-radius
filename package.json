@@ -1,0 +1,23 @@
+{
+  "name": "momonet-billing-radius",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=@momonet/api run dev",
+    "dev:worker": "npm --workspace=@momonet/api run dev:worker",
+    "dev:web": "npm --workspace=@momonet/web run dev",
+    "build:shared": "npm --workspace=@momonet/shared run build",
+    "build:api": "npm --workspace=@momonet/api run build",
+    "build:web": "npm --workspace=@momonet/web run build",
+    "build": "npm run build:shared && npm run build:api && npm run build:web",
+    "typecheck": "npm --workspace=@momonet/shared run typecheck && npm --workspace=@momonet/api run typecheck && npm --workspace=@momonet/web run typecheck",
+    "test": "npm --workspace=@momonet/api run test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
