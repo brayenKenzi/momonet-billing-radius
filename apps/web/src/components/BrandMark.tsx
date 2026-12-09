@@ -6,6 +6,7 @@ export interface BrandingData {
   companyName: string;
   companySlogan: string;
   companyLogoUrl: string | null;
+  logoVersion?: string;
   csWhatsapp: string;
   portalInfoBanner: string;
   portalLoginMode: string;
@@ -15,6 +16,7 @@ export const DEFAULT_BRANDING: BrandingData = {
   companyName: "Billing ISP",
   companySlogan: "Manajemen Billing Internet",
   companyLogoUrl: null,
+  logoVersion: "default",
   csWhatsapp: "",
   portalInfoBanner: "",
   portalLoginMode: "NO_PASS_WEB_OTP"
@@ -28,6 +30,26 @@ function computeInitials(name: string): string {
   return (words[0] || "MN").slice(0, 2).toUpperCase();
 }
 
+function syncDocumentFavicon(version: string) {
+  if (typeof document === "undefined") return;
+  const href = `/api/public/favicon?v=${encodeURIComponent(version)}`;
+  const selectors = ['link[rel="icon"]', 'link[rel="shortcut icon"]', 'link[rel="apple-touch-icon"]'];
+  let updatedAny = false;
+  for (const sel of selectors) {
+    const links = document.querySelectorAll<HTMLLinkElement>(sel);
+    links.forEach((link) => {
+      link.href = href;
+      updatedAny = true;
+    });
+  }
+  if (!updatedAny) {
+    const link = document.createElement("link");
+    link.rel = "icon";
+    link.href = href;
+    document.head.appendChild(link);
+  }
+}
+
 export function usePublicBranding(): BrandingData {
   const [branding, setBranding] = useState<BrandingData>(DEFAULT_BRANDING);
 
@@ -38,14 +60,17 @@ export function usePublicBranding(): BrandingData {
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (active && data && typeof data.companyName === "string") {
+            const logoVer = data.logoVersion || "default";
             setBranding({
               companyName: data.companyName || DEFAULT_BRANDING.companyName,
               companySlogan: data.companySlogan || DEFAULT_BRANDING.companySlogan,
               companyLogoUrl: data.companyLogoUrl || null,
+              logoVersion: logoVer,
               csWhatsapp: data.csWhatsapp || "",
               portalInfoBanner: data.portalInfoBanner || "",
               portalLoginMode: data.portalLoginMode || "NO_PASS_WEB_OTP"
             });
+            syncDocumentFavicon(logoVer);
           }
         })
         .catch(() => null);

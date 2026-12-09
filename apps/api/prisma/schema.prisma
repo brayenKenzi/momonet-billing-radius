@@ -427,6 +427,13 @@ model SystemSetting {
   hotspotName             String   @default("MOMO HOTSPOT")
   hotspotDnsName          String   @default("hotspot.momonet.id")
   genieacsNbiUrl          String   @default("http://172.25.0.1:7557")
+  nmsUrl                  String   @default("")
+  nmsUsername             String?
+  nmsPasswordEnc          String?
+  nmsSyncEnabled          Boolean  @default(true)
+  nmsSyncIntervalMin      Int      @default(5)
+  nmsLastSyncAt           DateTime?
+  nmsLastSyncStatus       String?
   adminWhitelistIp        String?
   updatedAt               DateTime @updatedAt
 }
@@ -689,4 +696,31 @@ model ClientWalletLedger {
   createdAt     DateTime @default(now())
 
   @@index([customerId, createdAt])
+}
+
+// === Cache & Lintas Sinkron ONU dari ADT Monitoring NMS ===
+model NmsOnuCache {
+  id             String   @id @default(cuid())
+  oltHost        String
+  oltName        String
+  onuIndex       String
+  onuName        String
+  macAddress     String
+  status         String   // Online | Offline
+  rxPower        Float?
+  rxDrop         Float    @default(0)
+  pppoeUsername  String?
+  pppoeAddress   String?
+  pppoeUptime    String?
+  routerName     String?
+  txBps          Float?
+  rxBps          Float?
+  subscriptionId String?
+  lastSeenAt     DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([oltHost, onuIndex, macAddress])
+  @@index([oltHost, status])
+  @@index([pppoeUsername])
+  @@index([subscriptionId])
 }

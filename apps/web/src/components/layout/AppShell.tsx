@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Activity,
   ArrowLeftRight,
   BarChart3,
   ChevronDown,
@@ -40,6 +41,7 @@ import { apiFetch } from "@/lib/api";
 import { BrandMark, usePublicBranding } from "@/components/BrandMark";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
+  Activity,
   LayoutDashboard,
   Router,
   Users,

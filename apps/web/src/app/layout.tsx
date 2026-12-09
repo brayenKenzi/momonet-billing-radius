@@ -17,7 +17,11 @@ function resolveSiteUrl(): string {
   return raw.replace(/\/+$/, "");
 }
 
-async function fetchPublicBrand(): Promise<{ companyName: string; companySlogan: string }> {
+async function fetchPublicBrand(): Promise<{
+  companyName: string;
+  companySlogan: string;
+  logoVersion: string;
+}> {
   const apiBase = (process.env.INTERNAL_API_URL || "http://127.0.0.1:4101").replace(/\/+$/, "");
   try {
     const res = await fetch(`${apiBase}/api/public/branding`, {
@@ -25,10 +29,15 @@ async function fetchPublicBrand(): Promise<{ companyName: string; companySlogan:
       signal: AbortSignal.timeout(1200)
     });
     if (res.ok) {
-      const json = (await res.json()) as { companyName?: string; companySlogan?: string };
+      const json = (await res.json()) as {
+        companyName?: string;
+        companySlogan?: string;
+        logoVersion?: string;
+      };
       return {
         companyName: json.companyName?.trim() || "Billing ISP",
-        companySlogan: json.companySlogan?.trim() || "Solusi Internet Cepat & Stabil"
+        companySlogan: json.companySlogan?.trim() || "Solusi Internet Cepat & Stabil",
+        logoVersion: json.logoVersion || "default"
       };
     }
   } catch {
@@ -36,7 +45,8 @@ async function fetchPublicBrand(): Promise<{ companyName: string; companySlogan:
   }
   return {
     companyName: "Billing ISP",
-    companySlogan: "Solusi Internet Cepat & Stabil"
+    companySlogan: "Solusi Internet Cepat & Stabil",
+    logoVersion: "default"
   };
 }
 
@@ -45,6 +55,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const brand = await fetchPublicBrand();
   const titleDefault = `${brand.companyName} — Layanan Internet & Portal Pelanggan`;
   const description = `Layanan internet cepat & stabil dari ${brand.companyName}. Cek tagihan bulanan, bayar online, top-up saldo, dan kelola Wi-Fi rumah mandiri.`;
+  const faviconHref = `/api/public/favicon?v=${encodeURIComponent(brand.logoVersion)}`;
 
   return {
     metadataBase: new URL(siteUrl),
@@ -54,6 +65,11 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     description,
     applicationName: brand.companyName,
+    icons: {
+      icon: faviconHref,
+      shortcut: faviconHref,
+      apple: faviconHref
+    },
     keywords: [
       brand.companyName,
       "billing isp",

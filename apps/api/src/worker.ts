@@ -5,6 +5,7 @@ import { CoaJobData, WaJobData } from "./lib/queues";
 import { sendRadiusDisconnect } from "./services/radius-sync.service";
 import { sendViaFonnte } from "./services/fonnte.service";
 import { isolateSubscription } from "./services/billing.service";
+import { getNmsRuntimeConfig, syncNmsDelta } from "./services/nms.service";
 
 const connection = new IORedis(process.env.REDIS_URL || "redis://127.0.0.1:6379", {
   maxRetriesPerRequest: null
@@ -138,6 +139,26 @@ async function syncVoucherActivationFromRadacct() {
   }
 }
 
+async function runNmsScheduledSync() {
+  try {
+    const cfg = await getNmsRuntimeConfig();
+    if (!cfg.syncEnabled || !cfg.url || !cfg.username || !cfg.hasPassword) {
+      return;
+    }
+    const intervalMs = Math.max(1, cfg.syncIntervalMin || 5) * 60 * 1000;
+    const lastAt = cfg.lastSyncAt ? cfg.lastSyncAt.getTime() : 0;
+    if (Date.now() - lastAt < intervalMs - 5000) {
+      return;
+    }
+    const summary = await syncNmsDelta();
+    console.log(
+      `[Worker NMS] Sync selesai (${summary.skippedNoChange ? "NO_CHANGE" : `+${summary.createdCount} ~${summary.updatedCount} -${summary.removedCount}`}, ${summary.durationMs}ms)`
+    );
+  } catch (err) {
+    console.error("[Worker NMS] Gagal sinkronisasi berkala:", err);
+  }
+}
+
 coaWorker.on("failed", (job, err) => {
   console.error(`[Worker CoA] Job ${job?.id} gagal:`, err.message);
 });
@@ -148,4 +169,5 @@ waWorker.on("failed", (job, err) => {
 
 setInterval(runOverdueIsolationSweep, 15 * 60 * 1000);
 setInterval(syncVoucherActivationFromRadacct, 2 * 60 * 1000);
-console.log("[Worker] BullMQ CoA/PoD, Fonnte WA & Voucher Sync Worker aktif.");
+setInterval(runNmsScheduledSync, 60 * 1000);
+console.log("[Worker] BullMQ CoA/PoD, Fonnte WA, Voucher & NMS Sync Worker aktif.");

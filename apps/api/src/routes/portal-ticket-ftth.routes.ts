@@ -16,6 +16,8 @@ import {
 import { listGenieDevices, setGenieWifi } from "../services/genieacs.service";
 import { listOnlineSessions } from "../services/radius-sync.service";
 
+const geocodeCache = new Map<string, { expiresAt: number; data: unknown[] }>();
+
 function parseCoords(raw: string | null | undefined): [number, number] | null {
   if (!raw) return null;
   const parts = raw.split(",").map((s) => Number(s.trim()));
@@ -241,6 +243,77 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  app.get("/api/map/geocode", { preHandler: [requireAuth] }, async (request, reply) => {
+    const q = String(((request.query as { q?: string }).q || "")).trim();
+    if (q.length < 2 || q.length > 120) {
+      return reply.code(400).send({ error: "Kata kunci wilayah minimal 2 karakter" });
+    }
+    const cacheKey = q.toLowerCase();
+    const cached = geocodeCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=id&limit=6&q=${encodeURIComponent(q)}`;
+      const resp = await fetch(url, {
+        headers: {
+          "User-Agent": "MomoNetBillingRadius/1.0 (https://billing.brayenkenzi.my.id)",
+          "Accept-Language": "id"
+        },
+        signal: AbortSignal.timeout(5000)
+      });
+      if (!resp.ok) {
+        return reply.code(502).send({ error: "Layanan pencarian wilayah sedang sibuk" });
+      }
+      const rows = (await resp.json()) as Array<{
+        display_name?: string;
+        name?: string;
+        lat?: string;
+        lon?: string;
+        boundingbox?: [string, string, string, string];
+        type?: string;
+      }>;
+      const results = rows
+        .map((r) => {
+          const lat = Number(r.lat);
+          const lng = Number(r.lon);
+          if (Number.isNaN(lat) || Number.isNaN(lng)) return null;
+          const bbox =
+            Array.isArray(r.boundingbox) && r.boundingbox.length === 4
+              ? ([
+                  Number(r.boundingbox[0]),
+                  Number(r.boundingbox[1]),
+                  Number(r.boundingbox[2]),
+                  Number(r.boundingbox[3])
+                ] as [number, number, number, number])
+              : null;
+          const displayName = r.display_name || r.name || `${lat}, ${lng}`;
+          const shortName = displayName.split(",").slice(0, 2).join(", ").trim();
+          return {
+            displayName,
+            shortName,
+            lat,
+            lng,
+            boundingBox: bbox,
+            type: r.type || "place"
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (geocodeCache.size >= 200) {
+        const oldestKey = geocodeCache.keys().next().value;
+        if (oldestKey) geocodeCache.delete(oldestKey);
+      }
+      geocodeCache.set(cacheKey, {
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        data: results
+      });
+      return results;
+    } catch {
+      return reply.code(502).send({ error: "Gagal menghubungi layanan pencarian wilayah" });
+    }
+  });
+
   app.get("/api/map/pelanggan", { preHandler: [requirePermission("ftth.view")] }, async () => {
     const subs = await prisma.subscription.findMany({
       include: { customer: true, profile: true, region: true }
@@ -254,6 +327,8 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
         profileName: s.profile.name,
         status: s.status,
         address: s.installAddress,
+        regionId: s.regionId || null,
+        regionName: s.region?.name || null,
         coords: parseCoords(s.coordinates || s.customer.coordinates)
       }))
       .filter((x) => x.coords !== null);
@@ -268,6 +343,8 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
         totalPort: o.totalPort,
         usedPort: o.usedPort,
         location: o.location,
+        regionId: o.regionId || null,
+        regionName: o.region?.name || null,
         coords: parseCoords(o.coordinates)
       }))
       .filter((x) => x.coords !== null);

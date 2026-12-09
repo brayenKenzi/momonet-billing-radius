@@ -6,6 +6,15 @@ import { requirePermission } from "../lib/auth";
 import { enqueueGenieTask, listGenieDevices, setGenieWifi } from "../services/genieacs.service";
 import { buildOltSnmpScript, testOltSnmp } from "../services/olt.service";
 import { generateLibreQosCsv } from "../services/libreqos.service";
+import {
+  getNmsOnuDetail,
+  getNmsOverview,
+  getNmsRuntimeConfig,
+  restartNmsOnu,
+  syncNmsDelta,
+  testNmsConnection,
+  updateNmsRuntimeConfig
+} from "../services/nms.service";
 
 export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
   // === GENIEACS (TR-069) ===
@@ -136,6 +145,191 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
         communityWrite: olt.communityWrite
       })
     };
+  });
+
+  // === NMS TERINTEGRASI (ADT MONITORING 8080 + LINTAS SINKRON) ===
+  app.get("/api/nms/config", { preHandler: [requirePermission("ftth.view")] }, async () => {
+    const cfg = await getNmsRuntimeConfig();
+    return {
+      nmsUrl: cfg.url,
+      nmsUsername: cfg.username,
+      hasPassword: cfg.hasPassword,
+      syncEnabled: cfg.syncEnabled,
+      syncIntervalMin: cfg.syncIntervalMin,
+      lastSyncAt: cfg.lastSyncAt,
+      lastSyncStatus: cfg.lastSyncStatus
+    };
+  });
+
+  app.put("/api/nms/config", { preHandler: [requirePermission("ftth.update")] }, async (request, reply) => {
+    const body = (request.body || {}) as {
+      nmsUrl?: string;
+      nmsUsername?: string;
+      nmsPassword?: string;
+      syncEnabled?: boolean;
+      syncIntervalMin?: number;
+    };
+    try {
+      await updateNmsRuntimeConfig({
+        nmsUrl: body.nmsUrl || "",
+        nmsUsername: body.nmsUsername || "",
+        nmsPassword: body.nmsPassword,
+        nmsSyncEnabled: body.syncEnabled,
+        nmsSyncIntervalMin: body.syncIntervalMin
+      });
+      return { ok: true };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : "Konfigurasi NMS tidak valid" });
+    }
+  });
+
+  app.post("/api/nms/test", { preHandler: [requirePermission("ftth.view")] }, async (request, reply) => {
+    const body = (request.body || {}) as {
+      nmsUrl?: string;
+      nmsUsername?: string;
+      nmsPassword?: string;
+    };
+    try {
+      return await testNmsConnection(body);
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : "Koneksi ke NMS gagal" });
+    }
+  });
+
+  app.post("/api/nms/sync", { preHandler: [requirePermission("ftth.update")] }, async (_request, reply) => {
+    try {
+      return await syncNmsDelta({ force: true });
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : "Sinkronisasi NMS gagal" });
+    }
+  });
+
+  app.get("/api/nms/overview", { preHandler: [requirePermission("ftth.view")] }, async (_request, reply) => {
+    try {
+      return await getNmsOverview();
+    } catch (err) {
+      return reply.code(500).send({ error: err instanceof Error ? err.message : "Gagal memuat ringkasan NMS" });
+    }
+  });
+
+  app.get("/api/nms/onus", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const q = request.query as {
+      oltHost?: string;
+      status?: string;
+      signal?: string;
+      billing?: string;
+      search?: string;
+      page?: string;
+      pageSize?: string;
+    };
+    const page = Math.max(1, Number(q.page || 1));
+    const pageSize = Math.min(100, Math.max(10, Number(q.pageSize || 50)));
+
+    const where: Record<string, unknown> = {};
+    if (q.oltHost) where.oltHost = q.oltHost;
+    if (q.status === "Online" || q.status === "Offline") where.status = q.status;
+    if (q.signal === "WEAK") where.rxPower = { lt: -25 };
+    if (q.billing === "MATCHED") where.subscriptionId = { not: null };
+    else if (q.billing === "UNMATCHED") where.subscriptionId = null;
+
+    if (q.search && q.search.trim()) {
+      const s = q.search.trim();
+      where.OR = [
+        { onuName: { contains: s, mode: "insensitive" } },
+        { macAddress: { contains: s, mode: "insensitive" } },
+        { pppoeUsername: { contains: s, mode: "insensitive" } },
+        { onuIndex: { contains: s, mode: "insensitive" } },
+        { pppoeAddress: { contains: s, mode: "insensitive" } },
+        { oltName: { contains: s, mode: "insensitive" } }
+      ];
+    }
+
+    const [total, rows] = await Promise.all([
+      prisma.nmsOnuCache.count({ where }),
+      prisma.nmsOnuCache.findMany({
+        where,
+        orderBy: [{ status: "desc" }, { oltName: "asc" }, { onuName: "asc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize
+      })
+    ]);
+
+    const subIds = [...new Set(rows.map((r) => r.subscriptionId).filter((id): id is string => Boolean(id)))];
+    const subs = subIds.length
+      ? await prisma.subscription.findMany({
+          where: { id: { in: subIds } },
+          select: {
+            id: true,
+            serviceNumber: true,
+            username: true,
+            status: true,
+            customer: { select: { name: true, phone: true } },
+            profile: { select: { name: true } }
+          }
+        })
+      : [];
+    const subById = new Map(subs.map((s) => [s.id, s]));
+
+    return {
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      items: rows.map((row) => {
+        const sub = row.subscriptionId ? subById.get(row.subscriptionId) || null : null;
+        return {
+          ...row,
+          billingSubscription: sub
+        };
+      })
+    };
+  });
+
+  app.get("/api/nms/onu/detail", { preHandler: [requirePermission("ftth.view")] }, async (request, reply) => {
+    const q = request.query as { host?: string; mac?: string; index?: string; days?: string };
+    if (!q.host || !q.mac || !q.index) {
+      return reply.code(400).send({ error: "Parameter host, mac, dan index wajib diisi" });
+    }
+    try {
+      const detail = await getNmsOnuDetail(q.host, q.mac, q.index, q.days || "1");
+      const cached = await prisma.nmsOnuCache.findFirst({
+        where: { oltHost: q.host, macAddress: q.mac.toUpperCase(), onuIndex: q.index }
+      });
+      const sub = cached?.subscriptionId
+        ? await prisma.subscription.findUnique({
+            where: { id: cached.subscriptionId },
+            select: {
+              id: true,
+              serviceNumber: true,
+              username: true,
+              status: true,
+              customer: { select: { name: true, phone: true } },
+              profile: { select: { name: true } }
+            }
+          })
+        : null;
+      return { ...detail, billingSubscription: sub };
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : "Gagal memuat detail ONU" });
+    }
+  });
+
+  app.post("/api/nms/onu/restart", { preHandler: [requirePermission("ftth.update")] }, async (request, reply) => {
+    const body = (request.body || {}) as { host?: string; mac?: string; index?: string };
+    if (!body.host || !body.mac || !body.index) {
+      return reply.code(400).send({ error: "host, mac, dan index ONU wajib diisi" });
+    }
+    try {
+      return await restartNmsOnu({
+        host: body.host,
+        mac: body.mac,
+        index: body.index,
+        actorName: request.authUser?.fullName || "Admin",
+        ipAddress: request.ip
+      });
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : "Gagal restart ONU via NMS" });
+    }
   });
 
   // === LIBREQOS ===

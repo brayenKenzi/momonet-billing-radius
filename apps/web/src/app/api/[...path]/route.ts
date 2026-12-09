@@ -38,6 +38,8 @@ async function proxyRequest(
   const respHeaders = new Headers();
   const contentType = upstream.headers.get("content-type");
   if (contentType) respHeaders.set("content-type", contentType);
+  const cacheControl = upstream.headers.get("cache-control");
+  if (cacheControl) respHeaders.set("cache-control", cacheControl);
 
   const setCookies =
     typeof upstream.headers.getSetCookie === "function"

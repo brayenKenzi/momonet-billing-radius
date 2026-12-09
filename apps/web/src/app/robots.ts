@@ -22,6 +22,7 @@ export default function robots(): MetadataRoute.Robots {
           "/routers",
           "/odp",
           "/olt",
+          "/nms",
           "/acs",
           "/libreqos",
           "/tiket",

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { FastifyInstance } from "fastify";
 import { ALL_PERMISSIONS, waConfigSchema, waSendSchema } from "@momonet/shared";
 import { prisma } from "../lib/db";
@@ -10,6 +11,53 @@ import {
   type WaTriggerTypeKey
 } from "../services/wa-templates";
 import { enqueueWhatsappMessage } from "../lib/queues";
+
+const DEFAULT_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="16" fill="#0d9488"/>
+  <path d="M18 36a14 14 0 0 1 28 0" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M24.5 41.5a8.5 8.5 0 0 1 15 0" stroke="#99f6e4" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="32" cy="47" r="3.5" fill="#ffffff"/>
+</svg>`;
+
+export function computeLogoVersion(logoUrl: string | null | undefined, updatedAt?: Date): string {
+  const source = `${logoUrl || "default"}|${updatedAt ? updatedAt.getTime() : 0}`;
+  return crypto.createHash("sha1").update(source).digest("hex").slice(0, 10);
+}
+
+export function decodeFaviconPayload(
+  logoUrl: string | null | undefined
+): { buffer: Buffer; contentType: string } | null {
+  if (!logoUrl) return null;
+  const trimmed = logoUrl.trim();
+  const match = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const mime = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+  const buffer = Buffer.from(match[2], "base64");
+  if (buffer.byteLength === 0) return null;
+  return { buffer, contentType: mime };
+}
+
+function isSafeExternalIconUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "::1" ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.") ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function validateLogoUrl(raw: string | null | undefined): string | null {
   if (raw === undefined || raw === null) return null;
@@ -51,10 +99,50 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       companyName: s.companyName,
       companySlogan: s.companySlogan,
       companyLogoUrl: s.companyLogoUrl,
+      logoVersion: computeLogoVersion(s.companyLogoUrl, s.updatedAt),
       csWhatsapp: s.csWhatsapp,
       portalInfoBanner: s.portalInfoBanner,
       portalLoginMode: s.portalLoginMode
     };
+  });
+
+  app.get("/api/public/favicon", async (_request, reply) => {
+    const s = await prisma.systemSetting.findUnique({
+      where: { id: "default" },
+      select: { companyLogoUrl: true }
+    });
+    const decoded = decodeFaviconPayload(s?.companyLogoUrl);
+    if (decoded) {
+      return reply
+        .header("Content-Type", decoded.contentType)
+        .header("Cache-Control", "public, max-age=300")
+        .send(decoded.buffer);
+    }
+
+    if (s?.companyLogoUrl && isSafeExternalIconUrl(s.companyLogoUrl)) {
+      try {
+        const res = await fetch(s.companyLogoUrl, {
+          signal: AbortSignal.timeout(3000)
+        });
+        const ct = res.headers.get("content-type") || "";
+        if (res.ok && ct.startsWith("image/")) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.byteLength > 0 && buf.byteLength <= 1_048_576) {
+            return reply
+              .header("Content-Type", ct.split(";")[0])
+              .header("Cache-Control", "public, max-age=300")
+              .send(buf);
+          }
+        }
+      } catch {
+        // Fallback ke ikon SVG standar
+      }
+    }
+
+    return reply
+      .header("Content-Type", "image/svg+xml; charset=utf-8")
+      .header("Cache-Control", "public, max-age=300")
+      .send(DEFAULT_FAVICON_SVG);
   });
 
   // WhatsApp Gateway (/whatsapp)
