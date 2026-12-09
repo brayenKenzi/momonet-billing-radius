@@ -96,14 +96,14 @@ export default function LoginPage() {
           <div className="space-y-3 border-t border-slate-800 pt-8">
             <div className="inline-flex items-center gap-2 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-300">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Billing ISP &amp; FreeRADIUS Control Center
+              Sistem Manajemen Billing ISP
             </div>
             <h1 className="text-balance text-2xl font-bold leading-snug text-white">
-              Kendali penuh pelanggan PPPoE, Hotspot Voucher, FTTH, dan Penagihan Otomatis.
+              Kendali penuh pelanggan internet, voucher hotspot, dan penagihan otomatis.
             </h1>
             <p className="text-pretty text-sm leading-relaxed text-slate-400">
-              Terintegrasi langsung dengan MikroTik CoA/PoD, WhatsApp Fonnte, Payment Gateway
-              Tripay, GenieACS TR-069, dan LibreQoS.
+              Kelola data berlangganan, pembayaran tagihan online, notifikasi WhatsApp, serta
+              portal pelanggan mandiri dalam satu dashboard terpadu.
             </p>
           </div>
         </div>
@@ -113,7 +113,7 @@ export default function LoginPage() {
             <div className="mb-3 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
               <span className="flex items-center gap-1.5">
                 <Activity className="h-3.5 w-3.5 text-teal-400" />
-                Status Engine Server
+                Status Layanan
               </span>
               <span className="text-emerald-400">
                 {health?.status === "ok" ? "Online" : "Memeriksa..."}
@@ -121,9 +121,9 @@ export default function LoginPage() {
             </div>
             <div className="space-y-2 text-xs">
               {[
-                { label: "Billing PostgreSQL", ok: health?.services.billingDb },
-                { label: "FreeRADIUS SQL Core", ok: health?.services.radiusDb },
-                { label: "BullMQ Queue Redis", ok: health?.services.redis }
+                { label: "Layanan Billing", ok: health?.services.billingDb },
+                { label: "Layanan Koneksi", ok: health?.services.radiusDb },
+                { label: "Layanan Notifikasi", ok: health?.services.redis }
               ].map((item) => (
                 <div key={item.label} className="flex items-center justify-between text-slate-300">
                   <span className="flex items-center gap-2">
@@ -246,7 +246,7 @@ export default function LoginPage() {
           </div>
 
           <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-            &copy; {new Date().getFullYear()} {branding.companyName} · Billing ISP &amp; RADIUS
+            &copy; {new Date().getFullYear()} {branding.companyName} · Manajemen Billing ISP
           </p>
         </div>
       </main>

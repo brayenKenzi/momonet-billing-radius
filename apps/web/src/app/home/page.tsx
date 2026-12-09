@@ -159,7 +159,7 @@ export default function DashboardPage() {
         {
           label: "Pemasukan Invoice",
           value: fmtRp(data.today.invoiceIncome),
-          sub: "Pembayaran PPPoE Hari Ini",
+          sub: "Pembayaran Tagihan Hari Ini",
           href: "/billing/paid",
           icon: CalendarCheck,
           live: false,
@@ -199,9 +199,9 @@ export default function DashboardPage() {
           iconBg: "bg-gradient-to-br from-cyan-500 to-teal-600 text-white shadow-md shadow-cyan-500/30"
         },
         {
-          label: "PPPoE-DHCP Online",
+          label: "Pelanggan Online",
           value: String(data.today.pppoeOnline),
-          sub: `${data.summary.activeSubscriptions} user berlangganan aktif`,
+          sub: `${data.summary.activeSubscriptions} pelanggan aktif`,
           href: "/langganan/online",
           icon: Users,
           live: true,
@@ -215,7 +215,7 @@ export default function DashboardPage() {
         {
           label: "Pelanggan Terisolir",
           value: String(data.today.isolatedCustomers),
-          sub: "PPPoE-DHCP Status ISOLIR",
+          sub: "Layanan Sementara Terisolir",
           href: "/langganan",
           icon: CalendarX2,
           live: false,
@@ -296,7 +296,7 @@ export default function DashboardPage() {
           text: "text-violet-600 dark:text-violet-400"
         },
         {
-          label: "Router NAS Aktif",
+          label: "Router Aktif",
           value: data.summary.nasCount,
           max: Math.max(5, data.summary.nasCount),
           bar: "from-cyan-400 to-blue-500",
@@ -307,8 +307,8 @@ export default function DashboardPage() {
 
   return (
     <AppShell
-      title="Dashboard Operasional"
-      subtitle="Ringkasan real-time pelanggan PPPoE, sesi FreeRADIUS, pendapatan, dan kesehatan server NOC."
+      title="Dashboard"
+      subtitle="Pantau ringkasan pelanggan, transaksi keuangan, dan layanan internet hari ini."
       actions={
         <>
           <Link href="/langganan">
@@ -350,7 +350,7 @@ export default function DashboardPage() {
                 <span className="animate-live-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                 <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
               </span>
-              LIVE RADIUS TELEMETRY
+              LIVE
             </div>
           </div>
 
@@ -413,7 +413,7 @@ export default function DashboardPage() {
                     Transaksi Bulan {MONTHS_ID[(data.month.month || 1) - 1]} {data.month.year}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Agregat pemasukan invoice + voucher, pengeluaran operasional, dan profit bersih
+                    Ringkasan pemasukan, pengeluaran, dan keuntungan bulan berjalan
                   </p>
                 </div>
                 <Link href="/billing/unpaid">
@@ -486,20 +486,20 @@ export default function DashboardPage() {
             </Surface>
             </div>
 
-            {/* Kesehatan Engine NOC */}
+            {/* Status Layanan */}
             <div className="animate-dash-in" style={{ animationDelay: "230ms" }}>
             <Surface className="p-6">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-balance text-base font-bold text-slate-900 dark:text-slate-100">
-                  Kesehatan NOC &amp; Engine
+                  Status Layanan
                 </h2>
                 <Activity className="h-4 w-4 text-teal-600 dark:text-teal-400" />
               </div>
               <div className="space-y-3">
                 {[
-                  { label: "Billing Database (PostgreSQL)", ok: health?.services.billingDb },
-                  { label: "RADIUS SQL (radacct / radcheck)", ok: health?.services.radiusDb },
-                  { label: "BullMQ Worker Queue (Redis)", ok: health?.services.redis }
+                  { label: "Sistem Billing", ok: health?.services.billingDb },
+                  { label: "Koneksi Jaringan", ok: health?.services.radiusDb },
+                  { label: "Antrean Notifikasi", ok: health?.services.redis }
                 ].map((item) => (
                   <div
                     key={item.label}
@@ -516,7 +516,7 @@ export default function DashboardPage() {
                         </>
                       ) : (
                         <>
-                          <AlertTriangle className="h-3.5 w-3.5" /> Down
+                          <AlertTriangle className="h-3.5 w-3.5" /> Gangguan
                         </>
                       )}
                     </StatusBadge>
@@ -525,10 +525,10 @@ export default function DashboardPage() {
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-800">
                   <span className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
                     <Router className="h-4 w-4 text-slate-400" />
-                    Router NAS Aktif
+                    Router Aktif
                   </span>
                   <span className="tabular-nums font-mono font-semibold text-slate-900 dark:text-slate-100">
-                    {data.summary.nasCount} NAS
+                    {data.summary.nasCount} Router
                   </span>
                 </div>
                 <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2.5 text-sm dark:border-rose-500/25 dark:bg-rose-950/30">
@@ -537,7 +537,7 @@ export default function DashboardPage() {
                     Pelanggan Terisolir
                   </span>
                   <span className="tabular-nums font-mono font-bold text-rose-700 dark:text-rose-300">
-                    {data.today.isolatedCustomers} Akun
+                    {data.today.isolatedCustomers} Pelanggan
                   </span>
                 </div>
               </div>
@@ -689,7 +689,7 @@ export default function DashboardPage() {
                   Log Aplikasi Terbaru
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Audit trail login, registrasi, isolir otomatis, dan transaksi terbaru
+                  Catatan aktivitas login, pembayaran, dan perubahan data terbaru
                 </p>
               </div>
               <Link href="/logs">
