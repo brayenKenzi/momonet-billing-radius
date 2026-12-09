@@ -124,6 +124,111 @@ export function computeRouterIpPlan(cidrInput = "10.200.192.1/20"): RouterIpPlan
   };
 }
 
+export function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+  return (aStart >>> 0) <= (bEnd >>> 0) && (bStart >>> 0) <= (aEnd >>> 0);
+}
+
+export function doRouterIpPlansOverlap(planA: RouterIpPlan, planB: RouterIpPlan): boolean {
+  const aActStart = ipToInt(planA.activeNetworkCidr.split("/")[0]);
+  const aActEnd = ipToInt(planA.activeBroadcast);
+  const aIsoStart = ipToInt(planA.isolirNetworkCidr.split("/")[0]);
+  const aIsoEnd = ipToInt(planA.isolirBroadcast);
+
+  const bActStart = ipToInt(planB.activeNetworkCidr.split("/")[0]);
+  const bActEnd = ipToInt(planB.activeBroadcast);
+  const bIsoStart = ipToInt(planB.isolirNetworkCidr.split("/")[0]);
+  const bIsoEnd = ipToInt(planB.isolirBroadcast);
+
+  return (
+    rangesOverlap(aActStart, aActEnd, bActStart, bActEnd) ||
+    rangesOverlap(aActStart, aActEnd, bIsoStart, bIsoEnd) ||
+    rangesOverlap(aIsoStart, aIsoEnd, bActStart, bActEnd) ||
+    rangesOverlap(aIsoStart, aIsoEnd, bIsoStart, bIsoEnd)
+  );
+}
+
+export function findConflictingRouter(
+  candidateCidr: string,
+  existingRouters: Array<{ id?: string; name: string; activeCidr: string }>,
+  excludeRouterId?: string
+): { id?: string; name: string; activeCidr: string; plan: RouterIpPlan } | null {
+  const candidatePlan = computeRouterIpPlan(candidateCidr);
+  for (const r of existingRouters) {
+    if (excludeRouterId && r.id === excludeRouterId) continue;
+    const otherPlan = computeRouterIpPlan(r.activeCidr);
+    if (doRouterIpPlansOverlap(candidatePlan, otherPlan)) {
+      return { ...r, plan: otherPlan };
+    }
+  }
+  return null;
+}
+
+/**
+ * Alokasi segment CIDR Pool Active yang unik per site/router agar semua ONT dapat diremote
+ * dari Core/NOC tanpa konflik IP (contoh: Site 1 10.200.0.1/20, Site 2 10.201.0.1/20, dst.).
+ */
+export function allocateNextActiveCidr(existingCidrs: string[], prefixInput = 20): string {
+  const prefix = Number.isInteger(prefixInput) ? Math.min(28, Math.max(16, prefixInput)) : 20;
+  const existingPlans = existingCidrs
+    .filter((c) => Boolean(c && c.trim()))
+    .map((c) => computeRouterIpPlan(c));
+
+  const usedSecondOctets = new Set<number>();
+  for (const p of existingPlans) {
+    const parts = p.activeNetworkCidr.split("/")[0].split(".").map(Number);
+    if (parts[0] === 10 && parts[1] >= 200 && parts[1] <= 254) {
+      usedSecondOctets.add(parts[1]);
+    }
+  }
+
+  // Putaran 1: gunakan oktet ke-2 unik per site (10.200.0.1/prefix, 10.201.0.1/prefix, ...)
+  for (let oct2 = 200; oct2 <= 254; oct2 += 1) {
+    if (usedSecondOctets.has(oct2)) continue;
+    const candidate = `10.${oct2}.0.1/${prefix}`;
+    const candidatePlan = computeRouterIpPlan(candidate);
+    if (!existingPlans.some((ep) => doRouterIpPlansOverlap(candidatePlan, ep))) {
+      return candidate;
+    }
+  }
+
+  // Putaran 2: jika > 55 site, cari blok bebas di dalam 10.200..254 dengan langkah /19 (32 oktet-3)
+  for (let oct2 = 200; oct2 <= 254; oct2 += 1) {
+    for (let oct3 = 0; oct3 <= 224; oct3 += 32) {
+      const candidate = `10.${oct2}.${oct3}.1/${prefix}`;
+      const candidatePlan = computeRouterIpPlan(candidate);
+      if (!existingPlans.some((ep) => doRouterIpPlansOverlap(candidatePlan, ep))) {
+        return candidate;
+      }
+    }
+  }
+
+  throw new Error("Tidak ada segment IP bebas tersisa pada blok 10.200.0.0 - 10.254.255.255");
+}
+
+export function generateRemoteOntRoutesScript(
+  routers: Array<{ name: string; ipAddress: string; activeCidr: string; isActive?: boolean }>
+): string {
+  const activeRouters = routers.filter((r) => r.isActive !== false);
+  if (activeRouters.length === 0) {
+    return "# Belum ada router aktif untuk dibuatkan rute remote ONT.";
+  }
+  const lines = [
+    `# === SCRIPT STATIC ROUTE CORE ROUTER (AKSES REMOTE ONT LINTAS SITE BEBAS KONFLIK) ===`,
+    `# Tempelkan di Core Router / Router NOC agar semua segmen ONT di tiap site bisa diremote`,
+    `/ip route`,
+    `rem [find comment~"REMOTE_ONT_SITE"]`
+  ];
+  for (const r of activeRouters) {
+    const plan = computeRouterIpPlan(r.activeCidr);
+    const safeName = r.name.replace(/"/g, "");
+    lines.push(
+      `add dst-address=${plan.activeNetworkCidr} gateway=${r.ipAddress} comment="REMOTE_ONT_SITE: ${safeName} (Active)"`,
+      `add dst-address=${plan.isolirNetworkCidr} gateway=${r.ipAddress} comment="REMOTE_ONT_SITE: ${safeName} (Isolir)"`
+    );
+  }
+  return lines.join("\n");
+}
+
 export function generateMikrotikRouterScript(params: {
   routerName: string;
   nasIp: string;
@@ -171,6 +276,7 @@ export function generateMikrotikRouterScript(params: {
   const lines: string[] = [
     `# === SCRIPT KONFIGURASI MIKROTIK (${safeIdentity}) ===`,
     `# Tipe: ${params.connectionType} | RouterOS: ${isV7 ? "v7" : "v6"} | Service: ${service} | Isolir: ${isolirAction}`,
+    `# Segment Site Unik -> Client Active: ${plan.activeNetworkCidr} | Client Isolir: ${plan.isolirNetworkCidr}`,
     ``,
     `# 1. SNMP MIKROTIK (Terhubung ke Billing & NMS)`,
     `/snmp community`,

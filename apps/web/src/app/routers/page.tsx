@@ -7,12 +7,14 @@ import {
   Code2,
   Copy,
   HelpCircle,
+  Network,
   Pencil,
   Plus,
   RefreshCw,
   Route,
   Router as RouterIcon,
   ShieldAlert,
+  Sparkles,
   Trash2
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -140,10 +142,14 @@ export default function RoutersPage() {
   const [snmpModal, setSnmpModal] = useState<SnmpDetailModalState | null>(null);
   const [snmpDetailLoading, setSnmpDetailLoading] = useState(false);
 
-  // Static Routing & Tips Modals
+  // Static Routing, Remote ONT Routes & Tips Modals
   const [sRoutingOpen, setSRoutingOpen] = useState(false);
   const [gatewayIp, setGatewayIp] = useState("192.168.1.1");
   const [sRoutingScript, setSRoutingScript] = useState("");
+  const [ontRoutesOpen, setOntRoutesOpen] = useState(false);
+  const [ontRoutesScript, setOntRoutesScript] = useState("");
+  const [ontSites, setOntSites] = useState<Array<RouterIpPlan & { name: string; ipAddress: string; isActive: boolean }>>([]);
+  const [subnetPrefix, setSubnetPrefix] = useState("20");
   const [tipsOpen, setTipsOpen] = useState(false);
 
   const [form, setForm] = useState({
@@ -190,8 +196,21 @@ export default function RoutersPage() {
     return () => clearTimeout(t);
   }, [modalOpen, form.activeCidr]);
 
+  const handlePickNextCidr = async (prefix = subnetPrefix) => {
+    try {
+      const next = await apiFetch<{ cidr: string; ipPlan: RouterIpPlan }>(
+        `/api/routers/next-cidr?prefix=${encodeURIComponent(prefix)}`
+      );
+      setForm((prev) => ({ ...prev, activeCidr: next.cidr }));
+      setLivePlan(next.ipPlan);
+    } catch {
+      // Abaikan jika gagal fetch
+    }
+  };
+
   const openAdd = () => {
     setEditId(null);
+    setSubnetPrefix("20");
     setForm({
       name: "",
       connectionType: "VPN_RADIUS",
@@ -202,13 +221,19 @@ export default function RoutersPage() {
       snmpCommunity: "public",
       snmpPort: "161",
       vpnProtocol: "OVPN",
-      activeCidr: "10.200.192.1/20",
+      activeCidr: "",
       isolirAction: "WEBPROXY",
       natMode: "MASQUERADE",
       isActive: true,
       description: ""
     });
     setModalOpen(true);
+    apiFetch<{ cidr: string; ipPlan: RouterIpPlan }>("/api/routers/next-cidr?prefix=20")
+      .then((res) => {
+        setForm((prev) => ({ ...prev, activeCidr: res.cidr }));
+        setLivePlan(res.ipPlan);
+      })
+      .catch(() => null);
   };
 
   const openEdit = (r: NasRow) => {
@@ -347,6 +372,20 @@ export default function RoutersPage() {
     setSRoutingScript(res.script);
   };
 
+  const handleOpenOntRoutes = async () => {
+    setOntRoutesOpen(true);
+    try {
+      const res = await apiFetch<{
+        script: string;
+        sites: Array<RouterIpPlan & { name: string; ipAddress: string; isActive: boolean }>;
+      }>("/api/routers/remote-ont-routes");
+      setOntRoutesScript(res.script);
+      setOntSites(res.sites);
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal memuat rute ONT" });
+    }
+  };
+
   const handleDelete = async (row: NasRow) => {
     if (!confirm(`Hapus router ${row.name} (${row.ipAddress})?`)) return;
     try {
@@ -368,6 +407,9 @@ export default function RoutersPage() {
         <>
           <Button variant="secondary" onClick={handleSyncAllSnmp} disabled={syncingSnmp}>
             <RefreshCw className={`h-4 w-4 ${syncingSnmp ? "animate-spin" : ""}`} /> Sync SNMP
+          </Button>
+          <Button variant="secondary" onClick={handleOpenOntRoutes}>
+            <Network className="h-4 w-4" /> Route Remote ONT
           </Button>
           <Button variant="secondary" onClick={handleOpenStaticRouting}>
             <Route className="h-4 w-4" /> S.Routing
@@ -561,49 +603,83 @@ export default function RoutersPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Input
-              label="Local Address PPPoE (CIDR)"
-              value={form.activeCidr}
-              onChange={(e) => setForm({ ...form, activeCidr: e.target.value })}
-              placeholder="10.200.192.1/20"
-            />
-            <Select
-              label="Isolir Action"
-              value={form.isolirAction}
-              onChange={(e) => setForm({ ...form, isolirAction: e.target.value })}
-            >
-              <option value="WEBPROXY">WEBPROXY (Auto-Redirect /isolir)</option>
-              <option value="RAW_DROP">RAW-DROP (Blokir Total)</option>
-            </Select>
-            <Select
-              label="Mode NAT"
-              value={form.natMode}
-              onChange={(e) => setForm({ ...form, natMode: e.target.value })}
-            >
-              <option value="MASQUERADE">MASQUERADE</option>
-              <option value="SRC_NAT">SRC-NAT / SAME</option>
-            </Select>
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Segment IP Client Active (Unik Per Site — Anti Konflik Remote ONT)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    value={form.activeCidr}
+                    onChange={(e) => setForm({ ...form, activeCidr: e.target.value })}
+                    placeholder="Otomatis dialokasikan (misal 10.201.0.1/20)"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <Button type="button" size="sm" variant="secondary" onClick={() => handlePickNextCidr(subnetPrefix)}>
+                    <Sparkles className="h-3.5 w-3.5 text-teal-600" /> Auto Segment
+                  </Button>
+                </div>
+              </div>
+              <Select
+                label="Kapasitas IP Active"
+                value={subnetPrefix}
+                onChange={(e) => {
+                  setSubnetPrefix(e.target.value);
+                  handlePickNextCidr(e.target.value);
+                }}
+              >
+                <option value="20">/20 (4.094 IP/Site)</option>
+                <option value="21">/21 (2.046 IP/Site)</option>
+                <option value="22">/22 (1.022 IP/Site)</option>
+                <option value="23">/23 (510 IP/Site)</option>
+                <option value="24">/24 (254 IP/Site)</option>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Select
+                label="Isolir Action"
+                value={form.isolirAction}
+                onChange={(e) => setForm({ ...form, isolirAction: e.target.value })}
+              >
+                <option value="WEBPROXY">WEBPROXY (Auto-Redirect /isolir)</option>
+                <option value="RAW_DROP">RAW-DROP (Blokir Total)</option>
+              </Select>
+              <Select
+                label="Mode NAT"
+                value={form.natMode}
+                onChange={(e) => setForm({ ...form, natMode: e.target.value })}
+              >
+                <option value="MASQUERADE">MASQUERADE</option>
+                <option value="SRC_NAT">SRC-NAT / SAME</option>
+              </Select>
+            </div>
           </div>
 
           {livePlan ? (
-            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950 sm:grid-cols-2">
-              <div className="rounded-lg border border-emerald-200 bg-white p-3 dark:border-emerald-900/50 dark:bg-slate-900">
-                <div className="font-bold text-emerald-700 dark:text-emerald-400">
-                  IP Client Active (POOL_ACTIVE)
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-emerald-200 bg-white p-3 dark:border-emerald-900/50 dark:bg-slate-900">
+                  <div className="font-bold text-emerald-700 dark:text-emerald-400">
+                    IP Client Active (POOL_ACTIVE)
+                  </div>
+                  <div className="mt-1 font-mono">Network: {livePlan.activeNetworkCidr} ({livePlan.activeHostCount} IP)</div>
+                  <div className="font-mono">Gateway: {livePlan.activeGateway}</div>
+                  <div className="font-mono">Range: {livePlan.activeRange}</div>
                 </div>
-                <div className="mt-1 font-mono">Network: {livePlan.activeNetworkCidr} ({livePlan.activeHostCount} IP)</div>
-                <div className="font-mono">Gateway: {livePlan.activeGateway}</div>
-                <div className="font-mono">Range: {livePlan.activeRange}</div>
-              </div>
-              <div className="rounded-lg border border-rose-200 bg-white p-3 dark:border-rose-900/50 dark:bg-slate-900">
-                <div className="font-bold text-rose-700 dark:text-rose-400">
-                  IP Client Isolir (POOL_ISOLIR — Auto /23)
+                <div className="rounded-lg border border-rose-200 bg-white p-3 dark:border-rose-900/50 dark:bg-slate-900">
+                  <div className="font-bold text-rose-700 dark:text-rose-400">
+                    IP Client Isolir (POOL_ISOLIR — Auto /23)
+                  </div>
+                  <div className="mt-1 font-mono">Network: {livePlan.isolirNetworkCidr}</div>
+                  <div className="font-mono">Gateway: {livePlan.isolirGateway}</div>
+                  <div className="font-mono">Range: {livePlan.isolirRange}</div>
                 </div>
-                <div className="mt-1 font-mono">Network: {livePlan.isolirNetworkCidr}</div>
-                <div className="font-mono">Gateway: {livePlan.isolirGateway}</div>
-                <div className="font-mono">Range: {livePlan.isolirRange}</div>
               </div>
+              <p className="text-[11px] text-slate-500">
+                Setiap site memakai segment IP unik agar seluruh ONT dari semua site dapat diremote dari Core Router / GenieACS tanpa konflik IP.
+              </p>
             </div>
           ) : null}
 
@@ -880,6 +956,53 @@ export default function RoutersPage() {
             )}
           </div>
         ) : null}
+      </Modal>
+
+      {/* Modal Route Remote ONT Lintas Site */}
+      <Modal open={ontRoutesOpen} title="Rute Remote ONT Lintas Site (Bebas Konflik IP)" onClose={() => setOntRoutesOpen(false)} wide>
+        <div className="space-y-4">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Setiap site/router dialokasikan segment IP Active dan IP Isolir yang berbeda agar ONT di seluruh lokasi bisa diremote langsung dari Core Router / NOC tanpa bentrok IP.
+          </p>
+          {ontSites.length > 0 ? (
+            <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950">
+                  <tr>
+                    <th className="px-3 py-2">Site / Router</th>
+                    <th className="px-3 py-2">Gateway NAS</th>
+                    <th className="px-3 py-2">Segment Active</th>
+                    <th className="px-3 py-2">Segment Isolir</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {ontSites.map((s) => (
+                    <tr key={`${s.name}-${s.ipAddress}`}>
+                      <td className="px-3 py-2 font-semibold">{s.name}</td>
+                      <td className="px-3 py-2 font-mono">{s.ipAddress}</td>
+                      <td className="px-3 py-2 font-mono text-emerald-700 dark:text-emerald-400">{s.activeNetworkCidr}</td>
+                      <td className="px-3 py-2 font-mono text-rose-600 dark:text-rose-400">{s.isolirNetworkCidr}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          <pre className="max-h-60 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-xs text-emerald-300">
+            {ontRoutesScript}
+          </pre>
+          <div className="flex justify-end">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                navigator.clipboard.writeText(ontRoutesScript);
+                setNotice({ type: "success", message: "Script Route Remote ONT disalin." });
+              }}
+            >
+              <Copy className="h-4 w-4" /> Salin Script Route ONT
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Modal S.Routing (Static Routing Load Balance) */}

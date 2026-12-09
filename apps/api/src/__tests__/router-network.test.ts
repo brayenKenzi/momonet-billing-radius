@@ -1,12 +1,47 @@
 import { describe, expect, it } from "vitest";
 import {
+  allocateNextActiveCidr,
   allocateNextVpnIp,
   computeRouterIpPlan,
+  findConflictingRouter,
   generateMikrotikRouterScript,
+  generateRemoteOntRoutesScript,
   generateStaticRoutingScript
 } from "../services/router-network.service";
 
 describe("Router IP plan, auto VPN allocation, & RouterOS script generator", () => {
+  it("allocates unique non-overlapping Pool Active segments per site and detects conflicts", () => {
+    // Jika masih kosong -> site 1 dapat 10.200.0.1/20
+    const site1 = allocateNextActiveCidr([], 20);
+    expect(site1).toBe("10.200.0.1/20");
+
+    // Jika router lama sudah pakai 10.200.192.1/20 -> site berikutnya otomatis pindah ke 10.201.0.1/20
+    const site2 = allocateNextActiveCidr(["10.200.192.1/20"], 20);
+    expect(site2).toBe("10.201.0.1/20");
+
+    // Site ke-3 otomatis dapat 10.202.0.1/20
+    const site3 = allocateNextActiveCidr(["10.200.192.1/20", site2], 20);
+    expect(site3).toBe("10.202.0.1/20");
+
+    // Deteksi bentrok pada Pool Active maupun Pool Isolir (/23)
+    const routers = [
+      { id: "r1", name: "CCR TES", activeCidr: "10.200.192.1/20" },
+      { id: "r2", name: "RB LOLAN", activeCidr: "10.201.0.1/20" }
+    ];
+    expect(findConflictingRouter("10.201.5.1/24", routers)?.name).toBe("RB LOLAN");
+    // 10.200.208.1/24 bentrok dengan Isolir milik CCR TES (10.200.208.0/23)
+    expect(findConflictingRouter("10.200.208.1/24", routers)?.name).toBe("CCR TES");
+    // Edit router r2 memakai segment miliknya sendiri harus diizinkan jika excludeRouterId=r2
+    expect(findConflictingRouter("10.201.0.1/20", routers, "r2")).toBeNull();
+
+    const ontRoutes = generateRemoteOntRoutesScript([
+      { name: "CCR TES", ipAddress: "10.0.1.2", activeCidr: "10.200.192.1/20" },
+      { name: "RB LOLAN", ipAddress: "172.31.192.10", activeCidr: "10.201.0.1/20" }
+    ]);
+    expect(ontRoutes).toContain("add dst-address=10.200.192.0/20 gateway=10.0.1.2");
+    expect(ontRoutes).toContain("add dst-address=10.201.0.0/20 gateway=172.31.192.10");
+  });
+
   it("allocates sequential external VPN tunnel IPs avoiding existing entries", () => {
     const first = allocateNextVpnIp([]);
     expect(first).toBe("172.31.192.10");

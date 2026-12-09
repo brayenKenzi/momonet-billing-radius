@@ -17,7 +17,7 @@ export const nasDeviceSchema = z.object({
   snmpCommunity: z.string().max(64).optional().nullable(),
   snmpPort: z.coerce.number().int().min(1).max(65535).default(161),
   vpnProtocol: z.enum(["OVPN", "SSTP", "L2TP", "WIREGUARD"]).optional().nullable(),
-  activeCidr: z.string().max(32).default("10.200.192.1/20"),
+  activeCidr: z.string().max(32).optional().nullable(),
   isolirAction: z.enum(["WEBPROXY", "RAW_DROP"]).default("WEBPROXY"),
   natMode: z.enum(["MASQUERADE", "SRC_NAT"]).default("MASQUERADE"),
   isActive: z.boolean().default(true),

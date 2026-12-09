@@ -26,11 +26,14 @@ import {
 import { enqueueCoaDisconnect } from "../lib/queues";
 import { buildRegistrationVariables, queueTriggerNotification } from "../services/fonnte.service";
 import {
+  allocateNextActiveCidr,
   allocateNextVpnIp,
   buildVpnUsername,
   computeRouterIpPlan,
+  findConflictingRouter,
   generateMikrotikRouterScript,
   generateRandomCredential,
+  generateRemoteOntRoutesScript,
   generateStaticRoutingScript,
   isExternalVpnConnection
 } from "../services/router-network.service";
@@ -343,6 +346,33 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     return computeRouterIpPlan(q.cidr || "10.200.192.1/20");
   });
 
+  app.get("/api/routers/next-cidr", { preHandler: [requirePermission("router.view")] }, async (request) => {
+    const q = (request.query || {}) as { prefix?: string };
+    const prefix = Number(q.prefix || 20);
+    const existing = await prisma.nasDevice.findMany({ select: { activeCidr: true } });
+    const cidr = allocateNextActiveCidr(
+      existing.map((r) => r.activeCidr),
+      Number.isInteger(prefix) ? prefix : 20
+    );
+    return { cidr, ipPlan: computeRouterIpPlan(cidr) };
+  });
+
+  app.get("/api/routers/remote-ont-routes", { preHandler: [requirePermission("router.script")] }, async () => {
+    const routers = await prisma.nasDevice.findMany({
+      orderBy: { name: "asc" },
+      select: { name: true, ipAddress: true, activeCidr: true, isActive: true }
+    });
+    return {
+      script: generateRemoteOntRoutesScript(routers),
+      sites: routers.map((r) => ({
+        name: r.name,
+        ipAddress: r.ipAddress,
+        isActive: r.isActive,
+        ...computeRouterIpPlan(r.activeCidr)
+      }))
+    };
+  });
+
   app.get("/api/routers/static-routing-script", { preHandler: [requirePermission("router.script")] }, async (request) => {
     const q = (request.query || {}) as { gateway?: string };
     const vpnHost = process.env.VPN_PUBLIC_HOST || "billing.brayenkenzi.my.id";
@@ -360,8 +390,11 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     }
     const d = parsed.data;
     const isExternal = isExternalVpnConnection(d.connectionType);
-    const existingRows = await prisma.nasDevice.findMany({ select: { ipAddress: true } });
+    const existingRows = await prisma.nasDevice.findMany({
+      select: { id: true, name: true, ipAddress: true, activeCidr: true }
+    });
     const existingIps = existingRows.map((r) => r.ipAddress);
+    const existingCidrs = existingRows.map((r) => r.activeCidr);
 
     let resolvedIp = (d.ipAddress || "").trim();
     if (!resolvedIp) {
@@ -369,6 +402,19 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: "IP Address NAS wajib diisi untuk router LAN / IP Public" });
       }
       resolvedIp = allocateNextVpnIp(existingIps);
+    }
+
+    let resolvedActiveCidr = (d.activeCidr || "").trim();
+    if (!resolvedActiveCidr) {
+      resolvedActiveCidr = allocateNextActiveCidr(existingCidrs, 20);
+    } else {
+      const conflict = findConflictingRouter(resolvedActiveCidr, existingRows);
+      if (conflict) {
+        const suggestion = allocateNextActiveCidr(existingCidrs, 20);
+        return reply.code(400).send({
+          error: `Segment ${computeRouterIpPlan(resolvedActiveCidr).activeNetworkCidr} bentrok dengan router "${conflict.name}" (${conflict.plan.activeNetworkCidr}). Gunakan segment unik lain, misalnya ${suggestion}.`
+        });
+      }
     }
 
     const plainSecret = (d.secret || "").trim() || generateRandomCredential(16);
@@ -391,7 +437,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         vpnUsername,
         vpnPasswordEnc: vpnPasswordPlain ? encryptSecret(vpnPasswordPlain) : null,
         vpnProtocol,
-        activeCidr: d.activeCidr || "10.200.192.1/20",
+        activeCidr: resolvedActiveCidr,
         isolirAction: d.isolirAction || "WEBPROXY",
         natMode: d.natMode || "MASQUERADE",
         isActive: d.isActive,
@@ -524,6 +570,23 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "IP Address NAS tidak boleh kosong" });
     }
 
+    if (d.activeCidr && d.activeCidr.trim() && d.activeCidr.trim() !== existing.activeCidr) {
+      const othersForCidr = await prisma.nasDevice.findMany({
+        where: { id: { not: id } },
+        select: { id: true, name: true, activeCidr: true }
+      });
+      const conflict = findConflictingRouter(d.activeCidr.trim(), othersForCidr, id);
+      if (conflict) {
+        const suggestion = allocateNextActiveCidr(
+          othersForCidr.map((o) => o.activeCidr),
+          20
+        );
+        return reply.code(400).send({
+          error: `Segment ${computeRouterIpPlan(d.activeCidr).activeNetworkCidr} bentrok dengan router "${conflict.name}" (${conflict.plan.activeNetworkCidr}). Saran segment bebas: ${suggestion}.`
+        });
+      }
+    }
+
     const needVpnCreds = isExternal && (!existing.vpnUsername || !existing.vpnPasswordEnc);
     const updated = await prisma.nasDevice.update({
       where: { id },
@@ -537,7 +600,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         ...(d.snmpCommunity !== undefined ? { snmpCommunity: d.snmpCommunity } : {}),
         ...(d.snmpPort !== undefined ? { snmpPort: d.snmpPort } : {}),
         ...(d.vpnProtocol !== undefined ? { vpnProtocol: d.vpnProtocol } : {}),
-        ...(d.activeCidr !== undefined ? { activeCidr: d.activeCidr } : {}),
+        ...(d.activeCidr && d.activeCidr.trim() ? { activeCidr: d.activeCidr.trim() } : {}),
         ...(d.isolirAction !== undefined ? { isolirAction: d.isolirAction } : {}),
         ...(d.natMode !== undefined ? { natMode: d.natMode } : {}),
         ...(needVpnCreds
