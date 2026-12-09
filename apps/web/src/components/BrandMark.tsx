@@ -12,8 +12,8 @@ export interface BrandingData {
 }
 
 export const DEFAULT_BRANDING: BrandingData = {
-  companyName: "MOMO NETWORK",
-  companySlogan: "Billing ISP & FreeRADIUS Core",
+  companyName: "Billing ISP",
+  companySlogan: "Manajemen Billing Internet",
   companyLogoUrl: null,
   csWhatsapp: "",
   portalInfoBanner: "",
