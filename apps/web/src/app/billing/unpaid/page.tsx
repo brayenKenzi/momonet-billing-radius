@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   EmptyState,
   ErrorState,
   Input,
@@ -321,7 +322,7 @@ export default function InvoiceUnpaidPage() {
           </Select>
           <Input label="Keterangan Item" value={newInvForm.description} onChange={(e) => setNewInvForm({ ...newInvForm, description: e.target.value })} required />
           <div className="grid grid-cols-2 gap-4">
-            <Input label="Nominal (Rp)" type="number" value={newInvForm.amount} onChange={(e) => setNewInvForm({ ...newInvForm, amount: e.target.value })} required />
+            <CurrencyInput label="Nominal" value={newInvForm.amount} onValueChange={(v) => setNewInvForm({ ...newInvForm, amount: v })} required />
             <Input label="Jatuh Tempo" type="date" value={newInvForm.dueDate} onChange={(e) => setNewInvForm({ ...newInvForm, dueDate: e.target.value })} />
           </div>
           <div className="flex justify-end gap-2">
@@ -333,7 +334,7 @@ export default function InvoiceUnpaidPage() {
 
       <Modal open={!!discTarget} title={`Diskon ${discTarget?.invoiceNumber || ""}`} onClose={() => setDiscTarget(null)}>
         <form onSubmit={handleSaveDiscount} className="space-y-4">
-          <Input label="Nominal Diskon (Rp)" type="number" min={0} value={discAmount} onChange={(e) => setDiscAmount(e.target.value)} required />
+          <CurrencyInput label="Nominal Diskon" value={discAmount} onValueChange={setDiscAmount} required />
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setDiscTarget(null)}>Batal</Button>
             <Button type="submit">Terapkan Diskon</Button>

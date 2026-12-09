@@ -211,6 +211,9 @@ export default function LanggananPage() {
   const [stopTarget, setStopTarget] = useState<SubRow | null>(null);
   const [stopReason, setStopReason] = useState("Berhenti atas permintaan");
   const [deleteTarget, setDeleteTarget] = useState<SubRow | null>(null);
+  const [quickRegionOpen, setQuickRegionOpen] = useState(false);
+  const [quickRegionName, setQuickRegionName] = useState("");
+  const [quickRegionBusy, setQuickRegionBusy] = useState(false);
   const [bulkModal, setBulkModal] = useState<{
     action: BulkActionType;
     title: string;
@@ -1552,18 +1555,77 @@ export default function LanggananPage() {
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 required
               />
-              <Select
-                label="Wilayah"
-                value={form.regionId}
-                onChange={(e) => setForm({ ...form, regionId: e.target.value })}
-              >
-                <option value="">-- Pilih Wilayah --</option>
-                {regions.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </Select>
+              <div className="space-y-1.5">
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <Select
+                      label="Wilayah"
+                      value={form.regionId}
+                      onChange={(e) => setForm({ ...form, regionId: e.target.value })}
+                    >
+                      <option value="">-- Pilih Wilayah --</option>
+                      {regions.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-10 shrink-0"
+                    onClick={() => setQuickRegionOpen((v) => !v)}
+                    title="Tambah Wilayah Baru"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Wilayah
+                  </Button>
+                </div>
+                {quickRegionOpen ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-900">
+                    <input
+                      type="text"
+                      value={quickRegionName}
+                      onChange={(e) => setQuickRegionName(e.target.value)}
+                      placeholder="Nama wilayah baru..."
+                      className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={quickRegionBusy}
+                      onClick={async () => {
+                        const clean = quickRegionName.trim();
+                        if (!clean) return;
+                        setQuickRegionBusy(true);
+                        try {
+                          const created = await apiFetch<{ id: string; name: string }>("/api/regions", {
+                            method: "POST",
+                            body: JSON.stringify({ name: clean })
+                          });
+                          setRegions((prev) =>
+                            [...prev, created].sort((a, b) => a.name.localeCompare(b.name, "id"))
+                          );
+                          setForm((f) => ({ ...f, regionId: created.id }));
+                          setQuickRegionName("");
+                          setQuickRegionOpen(false);
+                          setNotice({ type: "success", message: `Wilayah "${created.name}" ditambahkan.` });
+                        } catch (err) {
+                          setNotice({
+                            type: "error",
+                            message: err instanceof Error ? err.message : "Gagal menambah wilayah"
+                          });
+                        } finally {
+                          setQuickRegionBusy(false);
+                        }
+                      }}
+                    >
+                      {quickRegionBusy ? "..." : "Simpan"}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
               <Select
                 label="Mitra / Reseller (Opsional)"
                 value={form.mitraId}

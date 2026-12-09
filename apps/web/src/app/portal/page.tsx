@@ -34,6 +34,7 @@ import { BrandMark, usePublicBranding } from "@/components/BrandMark";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   Input,
   Modal,
   Select,
@@ -1018,13 +1019,10 @@ export default function PortalPelangganPage() {
                     </div>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <Input
-                      label="Nominal Top-Up (Rp 10.000 – 10.000.000)"
-                      type="number"
-                      min={10000}
-                      max={10000000}
+                    <CurrencyInput
+                      label="Nominal Top-Up (Rp 10.000 – Rp 10.000.000)"
                       value={topupAmount}
-                      onChange={(e) => setTopupAmount(e.target.value)}
+                      onValueChange={setTopupAmount}
                       required
                     />
                     <Select

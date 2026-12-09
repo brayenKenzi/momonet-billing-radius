@@ -32,12 +32,26 @@ export async function apiFetch<T>(
   return data as T;
 }
 
+export function formatDotNumber(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "";
+  const raw = typeof value === "number" ? Math.round(value).toString() : value.replace(/\D/g, "");
+  if (!raw) return "";
+  const cleaned = raw.replace(/^0+(?=\d)/, "");
+  return cleaned.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+export function parseDotNumber(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  return digits.replace(/^0+(?=\d)/, "");
+}
+
 export function fmtRp(value: number | null | undefined): string {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    maximumFractionDigits: 0
-  }).format(value ?? 0);
+  const num = Math.round(Number(value ?? 0));
+  if (!Number.isFinite(num)) return "Rp 0";
+  const abs = Math.abs(num)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return num < 0 ? `-Rp ${abs}` : `Rp ${abs}`;
 }
 
 export function fmtDate(iso: string | Date | null | undefined): string {

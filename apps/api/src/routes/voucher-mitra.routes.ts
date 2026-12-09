@@ -143,7 +143,31 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Profile voucher tidak valid" });
     }
-    const created = await prisma.voucherProfile.create({ data: parsed.data });
+    const d = parsed.data;
+    const cleanName = d.name.trim();
+    const rawGroup = d.radiusGroup.trim() || `VC_${cleanName}`;
+    const normalizedGroup = rawGroup
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (normalizedGroup.length < 2) {
+      return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
+    }
+    const existing = await prisma.voucherProfile.findFirst({
+      where: { radiusGroup: { equals: normalizedGroup, mode: "insensitive" } }
+    });
+    if (existing) {
+      return reply.code(409).send({
+        error: `Grup RADIUS "${normalizedGroup}" sudah digunakan oleh profile voucher "${existing.name}".`
+      });
+    }
+    const created = await prisma.voucherProfile.create({
+      data: {
+        ...d,
+        name: cleanName,
+        radiusGroup: normalizedGroup
+      }
+    });
     await syncVoucherProfileToRadius({
       radiusGroup: created.radiusGroup,
       rateLimit: created.rateLimit,

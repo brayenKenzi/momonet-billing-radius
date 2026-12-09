@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   EmptyState,
   ErrorState,
   Input,
@@ -42,6 +43,7 @@ export default function ProfilesPage() {
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const [radiusGroupManual, setRadiusGroupManual] = useState(false);
 
   const [tierFilter, setTierFilter] = useState("ALL");
   const [mediaFilter, setMediaFilter] = useState("ALL");
@@ -79,6 +81,7 @@ export default function ProfilesPage() {
 
   const openAdd = () => {
     setEditId(null);
+    setRadiusGroupManual(false);
     setForm({
       name: "",
       serviceCategory: "PPP",
@@ -98,6 +101,7 @@ export default function ProfilesPage() {
 
   const openEdit = (p: ProfileRow) => {
     setEditId(p.id);
+    setRadiusGroupManual(true);
     setForm({
       name: p.name,
       serviceCategory: p.serviceCategory,
@@ -248,18 +252,34 @@ export default function ProfilesPage() {
             <Input
               label="Nama Profile"
               value={form.name}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextName = e.target.value;
+                const autoGroup = nextName
+                  .trim()
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9]+/g, "_")
+                  .replace(/^_+|_+$/g, "");
                 setForm({
                   ...form,
-                  name: e.target.value,
-                  radiusGroup: editId
-                    ? form.radiusGroup
-                    : form.radiusGroup || e.target.value.toUpperCase().replace(/[^A-Z0-9]+/g, "_")
-                })
-              }
+                  name: nextName,
+                  radiusGroup: editId || radiusGroupManual ? form.radiusGroup : autoGroup
+                });
+              }}
               required
             />
-            <Input label="Nama Grup RADIUS" value={form.radiusGroup} onChange={(e) => setForm({ ...form, radiusGroup: e.target.value })} required disabled={!!editId} />
+            <Input
+              label="Nama Grup RADIUS"
+              value={form.radiusGroup}
+              onChange={(e) => {
+                setRadiusGroupManual(true);
+                setForm({
+                  ...form,
+                  radiusGroup: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]+/g, "_")
+                });
+              }}
+              required
+              disabled={!!editId}
+            />
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Select label="Kategori" value={form.serviceCategory} onChange={(e) => setForm({ ...form, serviceCategory: e.target.value })}>
@@ -282,12 +302,12 @@ export default function ProfilesPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Input label="Mikrotik-Rate-Limit" value={form.rateLimit} onChange={(e) => setForm({ ...form, rateLimit: e.target.value })} required />
             <Input label="Framed-Pool (Opsional)" value={form.framedPool} onChange={(e) => setForm({ ...form, framedPool: e.target.value })} />
-            <Input label="Harga Jual (Rp)" type="number" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required />
+            <CurrencyInput label="Harga Jual" value={form.price} onValueChange={(v) => setForm({ ...form, price: v })} required />
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Input label="Shared (Simultaneous-Use)" type="number" value={form.sharedUsers} onChange={(e) => setForm({ ...form, sharedUsers: e.target.value })} />
             <Input label="Masa Aktif (Hari)" type="number" value={form.activeDays} onChange={(e) => setForm({ ...form, activeDays: e.target.value })} />
-            <Input label="Komisi Mitra (Rp)" type="number" value={form.commission} onChange={(e) => setForm({ ...form, commission: e.target.value })} />
+            <CurrencyInput label="Komisi Mitra" value={form.commission} onValueChange={(v) => setForm({ ...form, commission: v })} />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Batal</Button>

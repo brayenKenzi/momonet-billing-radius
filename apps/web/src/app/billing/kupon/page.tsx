@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   EmptyState,
   ErrorState,
   Input,
@@ -148,18 +149,16 @@ export default function KuponPage() {
             required
           />
           <div className="grid grid-cols-2 gap-4">
-            <Input
-              label="Nominal Diskon (Rp)"
-              type="number"
+            <CurrencyInput
+              label="Nominal Diskon"
               value={form.discount}
-              onChange={(e) => setForm({ ...form, discount: e.target.value })}
+              onValueChange={(v) => setForm({ ...form, discount: v })}
               required
             />
-            <Input
-              label="Minimal Transaksi (Rp)"
-              type="number"
+            <CurrencyInput
+              label="Minimal Transaksi"
               value={form.minTrx}
-              onChange={(e) => setForm({ ...form, minTrx: e.target.value })}
+              onValueChange={(v) => setForm({ ...form, minTrx: v })}
             />
           </div>
           <Input

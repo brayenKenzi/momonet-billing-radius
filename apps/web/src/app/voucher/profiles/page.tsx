@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   EmptyState,
   ErrorState,
   Input,
@@ -37,8 +38,9 @@ export default function VoucherProfilesPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [open, setOpen] = useState(false);
+  const [radiusGroupManual, setRadiusGroupManual] = useState(false);
 
-  const [form, setForm] = useState({
+  const emptyForm = {
     name: "",
     radiusGroup: "",
     rateLimit: "5M/5M",
@@ -49,7 +51,15 @@ export default function VoucherProfilesPage() {
     hpp: "1500",
     commission: "500",
     price: "2000"
-  });
+  };
+
+  const [form, setForm] = useState(emptyForm);
+
+  const openAdd = () => {
+    setRadiusGroupManual(false);
+    setForm(emptyForm);
+    setOpen(true);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -105,7 +115,7 @@ export default function VoucherProfilesPage() {
       title="Profile Voucher Hotspot"
       subtitle="Atur durasi (`Session-Timeout`), kuota, `Mikrotik-Rate-Limit`, HPP, komisi mitra, dan harga jual voucher."
       actions={
-        <Button onClick={() => setOpen(true)}>
+        <Button onClick={openAdd}>
           <Plus className="h-4 w-4" /> Tambah Profile Voucher
         </Button>
       }
@@ -122,7 +132,7 @@ export default function VoucherProfilesPage() {
               title="Belum Ada Profile Voucher"
               description="Buat paket voucher (mis. 6 Jam 2.000 atau 30 Hari 50.000) untuk mulai generate batch voucher."
               action={
-                <Button onClick={() => setOpen(true)}>
+                <Button onClick={openAdd}>
                   <Plus className="h-4 w-4" /> Buat Profile Voucher
                 </Button>
               }
@@ -184,21 +194,33 @@ export default function VoucherProfilesPage() {
               label="Nama Profile"
               placeholder="Voucher 6 Jam"
               value={form.name}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextName = e.target.value;
+                const autoGroup =
+                  "VC_" +
+                  nextName
+                    .trim()
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9]+/g, "_")
+                    .replace(/^_+|_+$/g, "");
                 setForm({
                   ...form,
-                  name: e.target.value,
-                  radiusGroup:
-                    form.radiusGroup ||
-                    "VC_" + e.target.value.toUpperCase().replace(/[^A-Z0-9]+/g, "_")
-                })
-              }
+                  name: nextName,
+                  radiusGroup: radiusGroupManual ? form.radiusGroup : nextName.trim() ? autoGroup : ""
+                });
+              }}
               required
             />
             <Input
               label="Grup RADIUS"
               value={form.radiusGroup}
-              onChange={(e) => setForm({ ...form, radiusGroup: e.target.value })}
+              onChange={(e) => {
+                setRadiusGroupManual(true);
+                setForm({
+                  ...form,
+                  radiusGroup: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]+/g, "_")
+                });
+              }}
               required
             />
           </div>
@@ -229,23 +251,20 @@ export default function VoucherProfilesPage() {
               value={form.sharedUsers}
               onChange={(e) => setForm({ ...form, sharedUsers: e.target.value })}
             />
-            <Input
-              label="HPP Mitra (Rp)"
-              type="number"
+            <CurrencyInput
+              label="HPP Mitra"
               value={form.hpp}
-              onChange={(e) => setForm({ ...form, hpp: e.target.value })}
+              onValueChange={(v) => setForm({ ...form, hpp: v })}
             />
-            <Input
-              label="Komisi (Rp)"
-              type="number"
+            <CurrencyInput
+              label="Komisi"
               value={form.commission}
-              onChange={(e) => setForm({ ...form, commission: e.target.value })}
+              onValueChange={(v) => setForm({ ...form, commission: v })}
             />
-            <Input
-              label="Harga Jual (Rp)"
-              type="number"
+            <CurrencyInput
+              label="Harga Jual"
               value={form.price}
-              onChange={(e) => setForm({ ...form, price: e.target.value })}
+              onValueChange={(v) => setForm({ ...form, price: v })}
               required
             />
           </div>

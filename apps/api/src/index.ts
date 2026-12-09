@@ -46,9 +46,30 @@ async function bootstrap() {
   });
 
   app.setErrorHandler((err, _request, reply) => {
-    const anyErr = err as { code?: string; statusCode?: number; message?: string };
+    const anyErr = err as {
+      code?: string;
+      statusCode?: number;
+      message?: string;
+      meta?: { target?: string | string[] };
+    };
     if (anyErr.code === "P2002") {
-      return reply.code(409).send({ error: "Data duplikat sudah terdaftar (kode/username/IP harus unik)" });
+      const rawTarget = anyErr.meta?.target;
+      const targetStr = Array.isArray(rawTarget) ? rawTarget.join(", ") : String(rawTarget || "");
+      let errorMsg = "Data duplikat sudah terdaftar (kode/username/IP harus unik)";
+      if (targetStr.includes("radiusGroup")) {
+        errorMsg = "Nama Grup RADIUS sudah digunakan oleh profile lain. Silakan gunakan nama Grup RADIUS yang berbeda.";
+      } else if (targetStr.includes("username")) {
+        errorMsg = "Username sudah terdaftar. Silakan gunakan username lain.";
+      } else if (targetStr.includes("ipAddress")) {
+        errorMsg = "IP Address sudah terdaftar.";
+      } else if (targetStr.includes("name")) {
+        errorMsg = "Nama data sudah terdaftar (tidak boleh duplikat).";
+      } else if (targetStr.includes("code")) {
+        errorMsg = "Kode sudah terdaftar.";
+      } else if (targetStr) {
+        errorMsg = `Data duplikat sudah terdaftar (${targetStr}).`;
+      }
+      return reply.code(409).send({ error: errorMsg });
     }
     if (anyErr.code === "P2003") {
       return reply.code(400).send({ error: "Referensi data terkait tidak valid atau masih dipakai" });

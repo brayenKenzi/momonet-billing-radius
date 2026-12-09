@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   EmptyState,
   ErrorState,
   Input,
@@ -82,9 +83,14 @@ export default function TopupPage() {
   };
 
   const handleApprove = async (row: TopupRow) => {
-    await apiFetch(`/api/topups/${row.id}/approve`, { method: "POST" });
-    setNotice({ type: "success", message: `TopUp ${row.invoiceNumber} disetujui & saldo mitra bertambah.` });
-    load();
+    setNotice(null);
+    try {
+      await apiFetch(`/api/topups/${row.id}/approve`, { method: "POST" });
+      setNotice({ type: "success", message: `TopUp ${row.invoiceNumber} disetujui & saldo mitra bertambah.` });
+      load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menyetujui TopUp" });
+    }
   };
 
   return (
@@ -166,12 +172,10 @@ export default function TopupPage() {
               </option>
             ))}
           </Select>
-          <Input
-            label="Nominal TopUp (Rp)"
-            type="number"
-            min={1000}
+          <CurrencyInput
+            label="Nominal TopUp (min. Rp 1.000)"
             value={form.amount}
-            onChange={(e) => setForm({ ...form, amount: e.target.value })}
+            onValueChange={(v) => setForm({ ...form, amount: v })}
             required
           />
           <Select

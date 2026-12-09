@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, CheckCircle2, MessageCircle, Search, ShieldAlert } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
+import { fmtRp } from "@/lib/api";
 
 interface IsolirInfoResponse {
   companyName: string;
@@ -25,14 +26,6 @@ interface IsolirInfoResponse {
       status: string;
     }>;
   } | null;
-}
-
-function formatRupiahLocal(val: number): string {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    maximumFractionDigits: 0
-  }).format(val);
 }
 
 export default function IsolirPage() {
@@ -190,7 +183,7 @@ export default function IsolirPage() {
                             Jatuh tempo: {new Date(inv.dueDate).toLocaleDateString("id-ID")}
                           </div>
                         </div>
-                        <div className="text-sm font-bold text-rose-600">{formatRupiahLocal(inv.totalAmount)}</div>
+                        <div className="text-sm font-bold text-rose-600">{fmtRp(inv.totalAmount)}</div>
                       </div>
                     ))}
                   </div>

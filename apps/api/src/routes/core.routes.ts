@@ -660,7 +660,33 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data profile tidak valid" });
     }
     const d = parsed.data;
-    const profile = await prisma.serviceProfile.create({ data: d });
+    const cleanName = d.name.trim();
+    const rawGroup = d.radiusGroup.trim() || cleanName;
+    const normalizedGroup = rawGroup
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (normalizedGroup.length < 2) {
+      return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
+    }
+
+    const existing = await prisma.serviceProfile.findFirst({
+      where: { radiusGroup: { equals: normalizedGroup, mode: "insensitive" } }
+    });
+    if (existing) {
+      return reply.code(409).send({
+        error: `Grup RADIUS "${normalizedGroup}" sudah digunakan oleh profile "${existing.name}". Silakan ubah Nama Grup RADIUS.`
+      });
+    }
+
+    const profile = await prisma.serviceProfile.create({
+      data: {
+        ...d,
+        name: cleanName,
+        radiusGroup: normalizedGroup,
+        framedPool: d.framedPool?.trim() || null
+      }
+    });
     await syncProfileToRadius({
       radiusGroup: profile.radiusGroup,
       rateLimit: profile.rateLimit,
@@ -676,7 +702,36 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data profile tidak valid" });
     }
-    const updated = await prisma.serviceProfile.update({ where: { id }, data: parsed.data });
+    const patch = { ...parsed.data };
+    if (patch.name !== undefined) {
+      patch.name = patch.name.trim();
+    }
+    if (patch.radiusGroup !== undefined) {
+      const normalizedGroup = patch.radiusGroup
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "");
+      if (normalizedGroup.length < 2) {
+        return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
+      }
+      const clash = await prisma.serviceProfile.findFirst({
+        where: {
+          id: { not: id },
+          radiusGroup: { equals: normalizedGroup, mode: "insensitive" }
+        }
+      });
+      if (clash) {
+        return reply.code(409).send({
+          error: `Grup RADIUS "${normalizedGroup}" sudah digunakan oleh profile "${clash.name}".`
+        });
+      }
+      patch.radiusGroup = normalizedGroup;
+    }
+    if (patch.framedPool !== undefined) {
+      patch.framedPool = patch.framedPool?.trim() || null;
+    }
+    const updated = await prisma.serviceProfile.update({ where: { id }, data: patch });
     await syncProfileToRadius({
       radiusGroup: updated.radiusGroup,
       rateLimit: updated.rateLimit,
@@ -1370,17 +1425,73 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
   // Regions
   app.get("/api/regions", { preHandler: [requireAuth] }, async () => {
-    return prisma.region.findMany({ orderBy: { name: "asc" } });
+    return prisma.region.findMany({
+      include: {
+        _count: {
+          select: { subscriptions: true, odps: true, odcs: true }
+        }
+      },
+      orderBy: { name: "asc" }
+    });
   });
 
   app.post("/api/regions", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
-    const body = (request.body || {}) as { name?: string; description?: string };
-    if (!body.name || !body.name.trim()) {
+    const body = (request.body || {}) as { name?: string; description?: string | null };
+    const cleanName = body.name?.trim() || "";
+    if (!cleanName) {
       return reply.code(400).send({ error: "Nama wilayah wajib diisi" });
     }
+    const existing = await prisma.region.findFirst({
+      where: { name: { equals: cleanName, mode: "insensitive" } }
+    });
+    if (existing) {
+      return reply.code(409).send({ error: `Wilayah "${existing.name}" sudah terdaftar` });
+    }
     const created = await prisma.region.create({
-      data: { name: body.name.trim(), description: body.description || null }
+      data: { name: cleanName, description: body.description?.trim() || null }
     });
     return reply.code(201).send(created);
+  });
+
+  app.put("/api/regions/:id", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body || {}) as { name?: string; description?: string | null };
+    const cleanName = body.name?.trim() || "";
+    if (!cleanName) {
+      return reply.code(400).send({ error: "Nama wilayah wajib diisi" });
+    }
+    const clash = await prisma.region.findFirst({
+      where: {
+        id: { not: id },
+        name: { equals: cleanName, mode: "insensitive" }
+      }
+    });
+    if (clash) {
+      return reply.code(409).send({ error: `Wilayah "${clash.name}" sudah terdaftar` });
+    }
+    const updated = await prisma.region.update({
+      where: { id },
+      data: { name: cleanName, description: body.description?.trim() || null }
+    });
+    return updated;
+  });
+
+  app.delete("/api/regions/:id", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const region = await prisma.region.findUnique({
+      where: { id },
+      include: { _count: { select: { subscriptions: true, odps: true, odcs: true } } }
+    });
+    if (!region) {
+      return reply.code(404).send({ error: "Wilayah tidak ditemukan" });
+    }
+    const usedTotal = region._count.subscriptions + region._count.odps + region._count.odcs;
+    if (usedTotal > 0) {
+      return reply.code(400).send({
+        error: `Wilayah "${region.name}" masih dipakai oleh ${region._count.subscriptions} pelanggan, ${region._count.odps} ODP, dan ${region._count.odcs} ODC.`
+      });
+    }
+    await prisma.region.delete({ where: { id } });
+    return { ok: true };
   });
 }

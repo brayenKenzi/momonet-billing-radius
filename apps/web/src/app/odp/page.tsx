@@ -64,7 +64,7 @@ export default function OdpPage() {
   const [odcs, setOdcs] = useState<OdcRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   const [odpOpen, setOdpOpen] = useState(false);
   const [editingOdpId, setEditingOdpId] = useState<string | null>(null);
@@ -137,36 +137,48 @@ export default function OdpPage() {
           method: "PUT",
           body: JSON.stringify(payload)
         });
-        setNotice("ODP berhasil diperbarui.");
+        setNotice({ type: "success", message: "ODP berhasil diperbarui." });
       } else {
         await apiFetch("/api/odp", {
           method: "POST",
           body: JSON.stringify(payload)
         });
-        setNotice("ODP baru berhasil disimpan.");
+        setNotice({ type: "success", message: "ODP baru berhasil disimpan." });
       }
       setOdpOpen(false);
       setEditingOdpId(null);
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan ODP");
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menyimpan ODP" });
     }
   };
 
   const handleCreateOdc = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiFetch("/api/odc", {
-      method: "POST",
-      body: JSON.stringify({ ...odcForm, totalPort: Number(odcForm.totalPort) })
-    });
-    setOdcOpen(false);
-    setNotice("ODC baru berhasil disimpan.");
-    load();
+    setNotice(null);
+    try {
+      await apiFetch("/api/odc", {
+        method: "POST",
+        body: JSON.stringify({ ...odcForm, totalPort: Number(odcForm.totalPort) })
+      });
+      setOdcOpen(false);
+      setNotice({ type: "success", message: "ODC baru berhasil disimpan." });
+      load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menyimpan ODC" });
+    }
   };
 
   const handleDeleteOdp = async (id: string) => {
-    await apiFetch(`/api/odp/${id}`, { method: "DELETE" });
-    load();
+    if (!confirm("Hapus ODP ini?")) return;
+    setNotice(null);
+    try {
+      await apiFetch(`/api/odp/${id}`, { method: "DELETE" });
+      setNotice({ type: "success", message: "ODP berhasil dihapus." });
+      load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menghapus ODP" });
+    }
   };
 
   return (
@@ -185,7 +197,7 @@ export default function OdpPage() {
       }
     >
       <div className="space-y-4">
-        {notice ? <BannerNotice type="success" message={notice} /> : null}
+        {notice ? <BannerNotice type={notice.type} message={notice.message} /> : null}
         <div className="flex gap-2">
           <Button variant={tab === "odp" ? "primary" : "secondary"} onClick={() => setTab("odp")}>
             Daftar ODP ({odps.length})

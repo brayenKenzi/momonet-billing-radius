@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Copy, ImagePlus, Plus, Save, Trash2 } from "lucide-react";
+import { Copy, ImagePlus, MapPin, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { BrandMark } from "@/components/BrandMark";
 import {
@@ -47,14 +47,30 @@ interface ApiKeyRow {
   isActive: boolean;
 }
 
+interface RegionRow {
+  id: string;
+  name: string;
+  description: string | null;
+  _count?: {
+    subscriptions: number;
+    odps: number;
+    odcs: number;
+  };
+}
+
 export default function SettingPage() {
-  const [tab, setTab] = useState<"utama" | "domain" | "portal" | "tripay" | "api">("utama");
+  const [tab, setTab] = useState<"utama" | "domain" | "portal" | "tripay" | "api" | "wilayah">("utama");
   const [form, setForm] = useState<SettingPayload | null>(null);
   const [tripayApiKey, setTripayApiKey] = useState("");
   const [tripayPrivateKey, setTripayPrivateKey] = useState("");
   const [tripayPpobApiKey, setTripayPpobApiKey] = useState("");
   const [tripayPpobPrivateKey, setTripayPpobPrivateKey] = useState("");
   const [apiKeys, setApiKeys] = useState<ApiKeyRow[]>([]);
+  const [regions, setRegions] = useState<RegionRow[]>([]);
+  const [regionEditId, setRegionEditId] = useState<string | null>(null);
+  const [regionName, setRegionName] = useState("");
+  const [regionDesc, setRegionDesc] = useState("");
+  const [regionBusy, setRegionBusy] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
   const [newKeyIp, setNewKeyIp] = useState("");
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
@@ -65,12 +81,14 @@ export default function SettingPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const [s, ks] = await Promise.all([
+      const [s, ks, regs] = await Promise.all([
         apiFetch<SettingPayload>("/api/settings"),
-        apiFetch<ApiKeyRow[]>("/api/api-keys").catch(() => [])
+        apiFetch<ApiKeyRow[]>("/api/api-keys").catch(() => []),
+        apiFetch<RegionRow[]>("/api/regions").catch(() => [])
       ]);
       setForm(s);
       setApiKeys(ks);
+      setRegions(regs);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat setting");
     } finally {
@@ -107,6 +125,51 @@ export default function SettingPage() {
       load();
     } catch (err) {
       setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menyimpan" });
+    }
+  };
+
+  const handleSaveRegion = async () => {
+    const clean = regionName.trim();
+    if (!clean) {
+      setNotice({ type: "error", message: "Nama wilayah wajib diisi." });
+      return;
+    }
+    setRegionBusy(true);
+    setNotice(null);
+    try {
+      if (regionEditId) {
+        await apiFetch(`/api/regions/${regionEditId}`, {
+          method: "PUT",
+          body: JSON.stringify({ name: clean, description: regionDesc.trim() || null })
+        });
+        setNotice({ type: "success", message: `Wilayah "${clean}" berhasil diperbarui.` });
+      } else {
+        await apiFetch("/api/regions", {
+          method: "POST",
+          body: JSON.stringify({ name: clean, description: regionDesc.trim() || null })
+        });
+        setNotice({ type: "success", message: `Wilayah "${clean}" berhasil ditambahkan.` });
+      }
+      setRegionEditId(null);
+      setRegionName("");
+      setRegionDesc("");
+      await load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menyimpan wilayah" });
+    } finally {
+      setRegionBusy(false);
+    }
+  };
+
+  const handleDeleteRegion = async (reg: RegionRow) => {
+    if (!confirm(`Hapus wilayah "${reg.name}"?`)) return;
+    setNotice(null);
+    try {
+      await apiFetch(`/api/regions/${reg.id}`, { method: "DELETE" });
+      setNotice({ type: "success", message: `Wilayah "${reg.name}" berhasil dihapus.` });
+      await load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menghapus wilayah" });
     }
   };
 
@@ -148,7 +211,8 @@ export default function SettingPage() {
             { id: "domain", label: "2. Custom Domain" },
             { id: "portal", label: "3. Portal Pelanggan" },
             { id: "tripay", label: "4. Pembayaran (Tripay)" },
-            { id: "api", label: "5. Pengaturan API" }
+            { id: "api", label: "5. Pengaturan API" },
+            { id: "wilayah", label: "6. Wilayah / Area" }
           ].map((t) => (
             <Button
               key={t.id}
@@ -467,15 +531,24 @@ export default function SettingPage() {
                       <Button
                         type="button"
                         onClick={async () => {
-                          if (!newKeyName.trim()) return;
-                          const created = await apiFetch<{ apiKey: string; plainSecret: string }>("/api/api-keys", {
-                            method: "POST",
-                            body: JSON.stringify({ name: newKeyName, whitelistIp: newKeyIp || undefined })
-                          });
-                          setCreatedSecret(`API Key: ${created.apiKey} | Secret: ${created.plainSecret}`);
-                          setNewKeyName("");
-                          setNewKeyIp("");
-                          load();
+                          if (!newKeyName.trim()) {
+                            setNotice({ type: "error", message: "Nama Aplikasi API wajib diisi." });
+                            return;
+                          }
+                          setNotice(null);
+                          try {
+                            const created = await apiFetch<{ apiKey: string; plainSecret: string }>("/api/api-keys", {
+                              method: "POST",
+                              body: JSON.stringify({ name: newKeyName, whitelistIp: newKeyIp || undefined })
+                            });
+                            setCreatedSecret(`API Key: ${created.apiKey} | Secret: ${created.plainSecret}`);
+                            setNewKeyName("");
+                            setNewKeyIp("");
+                            setNotice({ type: "success", message: "API Key berhasil dibuat." });
+                            load();
+                          } catch (err) {
+                            setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal membuat API Key" });
+                          }
                         }}
                       >
                         <Plus className="h-4 w-4" /> Buat API Key
@@ -499,8 +572,14 @@ export default function SettingPage() {
                           size="sm"
                           variant="ghost"
                           onClick={async () => {
-                            await apiFetch(`/api/api-keys/${k.id}`, { method: "DELETE" });
-                            load();
+                            if (!confirm(`Hapus API Key "${k.name}"?`)) return;
+                            try {
+                              await apiFetch(`/api/api-keys/${k.id}`, { method: "DELETE" });
+                              setNotice({ type: "success", message: `API Key "${k.name}" dihapus.` });
+                              load();
+                            } catch (err) {
+                              setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menghapus API Key" });
+                            }
                           }}
                         >
                           <Trash2 className="h-4 w-4 text-rose-500" />
@@ -511,11 +590,108 @@ export default function SettingPage() {
                 </div>
               ) : null}
 
-              <div className="flex justify-end pt-2">
-                <Button type="submit">
-                  <Save className="h-4 w-4" /> Simpan Pengaturan
-                </Button>
-              </div>
+              {tab === "wilayah" ? (
+                <div className="space-y-5">
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                    <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                      <MapPin className="h-4 w-4 text-teal-600" />{" "}
+                      {regionEditId ? "Edit Wilayah Layanan" : "Tambah Wilayah Layanan Baru"}
+                    </h3>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
+                      <Input
+                        label="Nama Wilayah *"
+                        placeholder="Contoh: Kecamatan Panakkukang"
+                        value={regionName}
+                        onChange={(e) => setRegionName(e.target.value)}
+                      />
+                      <Input
+                        label="Keterangan / Area (Opsional)"
+                        placeholder="Area Timur / POP Utama"
+                        value={regionDesc}
+                        onChange={(e) => setRegionDesc(e.target.value)}
+                      />
+                      <div className="flex gap-2">
+                        <Button type="button" disabled={regionBusy} onClick={handleSaveRegion}>
+                          <Plus className="h-4 w-4" />
+                          {regionBusy ? "Menyimpan..." : regionEditId ? "Simpan Perubahan" : "Tambah Wilayah"}
+                        </Button>
+                        {regionEditId ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => {
+                              setRegionEditId(null);
+                              setRegionName("");
+                              setRegionDesc("");
+                            }}
+                          >
+                            Batal
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {regions.length === 0 ? (
+                      <p className="py-4 text-center text-sm text-slate-500">
+                        Belum ada wilayah terdaftar. Tambahkan wilayah pertama di atas.
+                      </p>
+                    ) : (
+                      regions.map((reg) => (
+                        <div
+                          key={reg.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3 text-xs dark:border-slate-800"
+                        >
+                          <div>
+                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                              {reg.name}
+                            </div>
+                            <div className="mt-0.5 text-slate-500">
+                              {reg.description || "Tanpa keterangan"} · Pelanggan:{" "}
+                              <strong>{reg._count?.subscriptions ?? 0}</strong> · ODP:{" "}
+                              <strong>{reg._count?.odps ?? 0}</strong> · ODC:{" "}
+                              <strong>{reg._count?.odcs ?? 0}</strong>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setRegionEditId(reg.id);
+                                setRegionName(reg.name);
+                                setRegionDesc(reg.description || "");
+                              }}
+                              title="Edit Wilayah"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => void handleDeleteRegion(reg)}
+                              title="Hapus Wilayah"
+                            >
+                              <Trash2 className="h-4 w-4 text-rose-500" />
+                            </Button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              {tab !== "api" && tab !== "wilayah" ? (
+                <div className="flex justify-end pt-2">
+                  <Button type="submit">
+                    <Save className="h-4 w-4" /> Simpan Pengaturan
+                  </Button>
+                </div>
+              ) : null}
             </form>
           )}
         </Surface>

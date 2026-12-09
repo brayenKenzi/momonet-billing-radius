@@ -16,6 +16,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   EmptyState,
   ErrorState,
   Input,
@@ -359,11 +360,10 @@ export default function TransaksiKasPage() {
               value={form.qty}
               onChange={(e) => setForm({ ...form, qty: e.target.value })}
             />
-            <Input
-              label="Total (Rp)"
-              type="number"
+            <CurrencyInput
+              label="Total"
               value={form.total}
-              onChange={(e) => setForm({ ...form, total: e.target.value })}
+              onValueChange={(v) => setForm({ ...form, total: v })}
               required
             />
           </div>

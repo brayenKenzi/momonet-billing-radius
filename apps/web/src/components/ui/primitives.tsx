@@ -2,6 +2,7 @@
 
 import React from "react";
 import { AlertCircle, CheckCircle2, Inbox, Loader2, RefreshCw, X } from "lucide-react";
+import { formatDotNumber, parseDotNumber } from "@/lib/api";
 
 export function Surface({
   children,
@@ -99,6 +100,53 @@ export function Input({
         className={`h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 ${className}`}
         {...props}
       />
+      {error ? <span className="block text-xs text-rose-600">{error}</span> : null}
+    </label>
+  );
+}
+
+export function CurrencyInput({
+  label,
+  value,
+  onValueChange,
+  placeholder = "0",
+  required,
+  disabled,
+  error,
+  className = ""
+}: {
+  label?: string;
+  value: string | number;
+  onValueChange: (numericString: string) => void;
+  placeholder?: string;
+  required?: boolean;
+  disabled?: boolean;
+  error?: string;
+  className?: string;
+}) {
+  const formatted = formatDotNumber(value);
+  return (
+    <label className="block space-y-1.5">
+      {label ? (
+        <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          {label}
+        </span>
+      ) : null}
+      <div className="relative">
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 dark:text-slate-400">
+          Rp
+        </span>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={formatted}
+          onChange={(e) => onValueChange(parseDotNumber(e.target.value))}
+          placeholder={placeholder}
+          required={required}
+          disabled={disabled}
+          className={`tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 font-mono text-sm text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 ${className}`}
+        />
+      </div>
       {error ? <span className="block text-xs text-rose-600">{error}</span> : null}
     </label>
   );

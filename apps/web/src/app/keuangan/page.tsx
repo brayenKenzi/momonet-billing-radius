@@ -54,14 +54,14 @@ export default function KeuanganPage() {
     if (!data) return;
     const csv = [
       "Komponen,Nilai",
-      `Pendapatan PPPoE,${data.month.pppoeRevenue}`,
-      `Pendapatan Voucher,${data.month.voucherRevenue}`,
-      `Pendapatan Lain,${data.month.otherIncome}`,
-      `Biaya Fee PG,${data.month.pgFee}`,
-      `Pengeluaran Operasional,${data.month.operatingExpense}`,
-      `Profit Bersih,${data.month.netProfit}`,
-      `Estimasi BHP 0.5%,${data.bhpUso.bhpAmount}`,
-      `Estimasi USO 1.25%,${data.bhpUso.usoAmount}`
+      `Pendapatan PPPoE,"${fmtRp(data.month.pppoeRevenue)}"`,
+      `Pendapatan Voucher,"${fmtRp(data.month.voucherRevenue)}"`,
+      `Pendapatan Lain,"${fmtRp(data.month.otherIncome)}"`,
+      `Biaya Fee PG,"${fmtRp(data.month.pgFee)}"`,
+      `Pengeluaran Operasional,"${fmtRp(data.month.operatingExpense)}"`,
+      `Profit Bersih,"${fmtRp(data.month.netProfit)}"`,
+      `Estimasi BHP 0.5%,"${fmtRp(data.bhpUso.bhpAmount)}"`,
+      `Estimasi USO 1.25%,"${fmtRp(data.bhpUso.usoAmount)}"`
     ].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);

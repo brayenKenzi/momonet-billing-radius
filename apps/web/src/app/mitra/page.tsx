@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   BannerNotice,
   Button,
+  CurrencyInput,
   EmptyState,
   ErrorState,
   Input,
@@ -234,11 +235,10 @@ export default function MitraPage() {
             onChange={(e) => setForm({ ...form, address: e.target.value })}
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Input
-              label="Limit Hutang (Rp)"
-              type="number"
+            <CurrencyInput
+              label="Limit Hutang"
               value={form.debtLimit}
-              onChange={(e) => setForm({ ...form, debtLimit: e.target.value })}
+              onValueChange={(v) => setForm({ ...form, debtLimit: v })}
             />
             <Input
               label="Komisi (%)"
