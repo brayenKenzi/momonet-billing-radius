@@ -12,6 +12,7 @@ export interface MapMarker {
   title: string;
   subtitle: string;
   color?: string;
+  popupHtml?: string;
 }
 
 export interface GeocodeResult {
@@ -161,6 +162,12 @@ export default function LeafletMap({
     for (const m of markers) {
       latLngs.push([m.lat, m.lng]);
       const gmapsUrl = `https://www.google.com/maps?q=${m.lat},${m.lng}`;
+      const defaultPopup = `<div style="font-family:sans-serif;font-size:12px;line-height:1.45;">
+            <strong>${escapeHtml(m.title)}</strong><br/>
+            <span>${escapeHtml(m.subtitle)}</span><br/>
+            <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#0d9488;font-weight:600;text-decoration:none;display:inline-block;margin-top:4px;">Buka di Google Maps &rarr;</a>
+          </div>`;
+
       const marker = L.circleMarker([m.lat, m.lng], {
         radius: 8,
         fillColor: m.color || "#0d9488",
@@ -169,18 +176,7 @@ export default function LeafletMap({
         opacity: 1,
         fillOpacity: 0.94
       })
-        .bindPopup(
-          `<div style="font-family:sans-serif;font-size:12px;line-height:1.45;">
-            <strong>${escapeHtml(m.title)}</strong><br/>
-            <span>${escapeHtml(m.subtitle)}</span><br/>
-            ${
-              onMarkerClickRef.current
-                ? `<span style="color:#0f766e;font-weight:600;display:inline-block;margin-top:4px;">Klik pin untuk detail lengkap &amp; sinkronisasi &rarr;</span><br/>`
-                : ""
-            }
-            <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="color:#0d9488;font-weight:600;text-decoration:none;display:inline-block;margin-top:4px;">Buka di Google Maps &rarr;</a>
-          </div>`
-        )
+        .bindPopup(m.popupHtml || defaultPopup, { maxWidth: 300, minWidth: 240 })
         .on("click", () => {
           onMarkerClickRef.current?.(m);
         })

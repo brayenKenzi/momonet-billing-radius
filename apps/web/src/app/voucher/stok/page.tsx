@@ -244,7 +244,7 @@ export default function VoucherStokPage() {
             <Select label="Profile Voucher" value={genForm.profileId} onChange={(e) => setGenForm({ ...genForm, profileId: e.target.value })} required>
               {profiles.map((p) => <option key={p.id} value={p.id}>{p.name} ({fmtRp(p.price)})</option>)}
             </Select>
-            <Input label="Jumlah Voucher (1–500)" type="number" min={1} max={500} value={genForm.quantity} onChange={(e) => setGenForm({ ...genForm, quantity: e.target.value })} required />
+            <Input label="Jumlah Voucher (Unlimited)" type="number" min={1} value={genForm.quantity} onChange={(e) => setGenForm({ ...genForm, quantity: e.target.value })} required />
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Input label="Prefix Kode" value={genForm.prefix} onChange={(e) => setGenForm({ ...genForm, prefix: e.target.value })} />

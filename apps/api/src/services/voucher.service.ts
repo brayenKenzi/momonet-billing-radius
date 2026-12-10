@@ -23,6 +23,7 @@ export function canMitraAfford(
 export async function syncVoucherProfileToRadius(params: {
   radiusGroup: string;
   rateLimit: string;
+  addressList?: string | null;
   sharedUsers: number;
   quotaMb?: number | null;
   durationMin?: number | null;
@@ -38,10 +39,18 @@ export async function syncVoucherProfileToRadius(params: {
       "INSERT INTO radgroupcheck (groupname, attribute, op, value) VALUES ($1, 'Simultaneous-Use', ':=', $2)",
       [params.radiusGroup, String(params.sharedUsers)]
     );
-    await client.query(
-      "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Rate-Limit', ':=', $2)",
-      [params.radiusGroup, params.rateLimit]
-    );
+    if (params.rateLimit && params.rateLimit.trim().length > 0) {
+      await client.query(
+        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Rate-Limit', ':=', $2)",
+        [params.radiusGroup, params.rateLimit.trim()]
+      );
+    }
+    if (params.addressList && params.addressList.trim().length > 0) {
+      await client.query(
+        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Address-List', ':=', $2)",
+        [params.radiusGroup, params.addressList.trim()]
+      );
+    }
     if (params.durationMin && params.durationMin > 0) {
       await client.query(
         "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Session-Timeout', ':=', $2)",
@@ -77,16 +86,24 @@ export async function syncVouchersBatchToRadius(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    for (const v of vouchers) {
-      await client.query("DELETE FROM radcheck WHERE username = $1", [v.username]);
-      await client.query("DELETE FROM radusergroup WHERE username = $1", [v.username]);
+    const chunkSize = 1000;
+    for (let i = 0; i < vouchers.length; i += chunkSize) {
+      const chunk = vouchers.slice(i, i + chunkSize);
+      const usernames = chunk.map((v) => v.username);
+      const passwords = chunk.map((v) => v.password);
+      await client.query("DELETE FROM radcheck WHERE username = ANY($1::text[])", [usernames]);
+      await client.query("DELETE FROM radusergroup WHERE username = ANY($1::text[])", [usernames]);
       await client.query(
-        "INSERT INTO radcheck (username, attribute, op, value) VALUES ($1, 'Cleartext-Password', ':=', $2)",
-        [v.username, v.password]
+        `INSERT INTO radcheck (username, attribute, op, value)
+         SELECT u, 'Cleartext-Password', ':=', p
+         FROM UNNEST($1::text[], $2::text[]) AS t(u, p)`,
+        [usernames, passwords]
       );
       await client.query(
-        "INSERT INTO radusergroup (username, groupname, priority) VALUES ($1, $2, 1)",
-        [v.username, radiusGroup]
+        `INSERT INTO radusergroup (username, groupname, priority)
+         SELECT u, $2, 1
+         FROM UNNEST($1::text[]) AS t(u)`,
+        [usernames, radiusGroup]
       );
     }
     await client.query("COMMIT");

@@ -26,15 +26,16 @@ export const nasDeviceSchema = z.object({
 
 export const serviceProfileSchema = z.object({
   name: z.string().min(2).max(100),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#007BFF"),
   serviceCategory: z.enum(["PPP", "DHCP", "HOTSPOT"]).default("PPP"),
   tierType: z.enum(["RUMAHAN", "BISNIS", "DEDICATED"]).default("RUMAHAN"),
   mediaType: z
     .enum(["FIBER_OPTIC", "KOAKSIAL", "WIRELESS", "TWISTED_PAIR", "SATELIT"])
     .default("FIBER_OPTIC"),
   radiusGroup: z.string().min(2).max(64),
-  rateLimit: z.string().min(3).max(128),
+  rateLimit: z.string().max(128).default(""),
   framedPool: z.string().max(64).optional().nullable(),
-  sharedUsers: z.coerce.number().int().min(1).max(100).default(1),
+  sharedUsers: z.coerce.number().int().min(1).max(1000).default(1),
   activeDays: z.coerce.number().int().min(1).max(3650).default(30),
   hpp: z.coerce.number().int().min(0).default(0),
   commission: z.coerce.number().int().min(0).default(0),
@@ -121,13 +122,21 @@ export const waConfigSchema = z.object({
 // === Phase 2–4 Schemas ===
 export const mitraSchema = z.object({
   name: z.string().min(2).max(120),
-  category: z.enum(["RESELLER", "BILLER", "OUTLET"]).default("RESELLER"),
+  category: z.enum(["RESELLER", "BILLER", "SALES", "OUTLET"]).default("RESELLER"),
+  identityNumber: z.string().max(64).optional().nullable(),
   phone: z.string().min(8).max(24),
   email: z.string().email().optional().or(z.literal("")).nullable(),
   address: z.string().max(300).optional().nullable(),
+  username: z.string().max(64).optional().nullable(),
+  password: z.string().max(128).optional().nullable(),
+  joinedAt: z.string().optional().nullable(),
   debtLimit: z.coerce.number().int().min(0).default(0),
   uniqueCode: z.string().max(16).optional().nullable(),
+  billerCommission: z.coerce.number().int().min(0).default(0),
   commissionPct: z.coerce.number().min(0).max(100).default(0),
+  allowedRouters: z.array(z.string()).default(["ALL"]),
+  allowedServers: z.array(z.string()).default(["ALL"]),
+  allowedProfiles: z.array(z.string()).default(["ALL"]),
   isActive: z.boolean().default(true)
 });
 
@@ -142,12 +151,20 @@ export const topupCreateSchema = z.object({
 
 export const voucherProfileSchema = z.object({
   name: z.string().min(2).max(100),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#007BFF"),
   radiusGroup: z.string().min(2).max(64),
-  rateLimit: z.string().min(3).max(128),
-  sharedUsers: z.coerce.number().int().min(1).max(50).default(1),
+  addressList: z.string().max(64).optional().nullable(),
+  rateLimit: z.string().max(128).default(""),
+  sharedUsers: z.coerce.number().int().min(1).max(1000).default(1),
+  quotaUnit: z.enum(["UNLIMITED", "MB", "GB"]).default("UNLIMITED"),
+  quotaValue: z.coerce.number().int().min(0).default(0),
   quotaMb: z.coerce.number().int().min(0).optional().nullable(),
+  durationUnit: z.enum(["UNLIMITED", "HARI", "JAM", "MENIT"]).default("UNLIMITED"),
+  durationValue: z.coerce.number().int().min(0).default(0),
   durationMin: z.coerce.number().int().min(1).optional().nullable(),
-  activeDays: z.coerce.number().int().min(1).max(365).default(1),
+  activeUnit: z.enum(["HARI", "JAM", "MENIT"]).default("HARI"),
+  activeValue: z.coerce.number().int().min(1).max(3650).default(1),
+  activeDays: z.coerce.number().int().min(1).max(3650).default(1),
   hpp: z.coerce.number().int().min(0).default(0),
   commission: z.coerce.number().int().min(0).default(0),
   price: z.coerce.number().int().min(0),
@@ -159,7 +176,7 @@ export const generateVoucherBatchSchema = z.object({
   nasId: z.string().optional().nullable(),
   mitraId: z.string().optional().nullable(),
   outletName: z.string().max(100).optional().nullable(),
-  quantity: z.coerce.number().int().min(1).max(500),
+  quantity: z.coerce.number().int().min(1).max(100000),
   prefix: z.string().max(10).default(""),
   codeLength: z.coerce.number().int().min(4).max(16).default(6),
   authMode: z.enum(["KODE_SAMA", "USER_PASS"]).default("KODE_SAMA"),

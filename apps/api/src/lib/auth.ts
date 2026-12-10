@@ -4,6 +4,10 @@ import { hashToken, verifyJwt } from "./crypto";
 
 export interface AuthUser {
   id: string;
+  tenantId: string;
+  tenantCode: string;
+  tenantName: string;
+  isSuperAdmin: boolean;
   username: string;
   fullName: string;
   roleId: string;
@@ -91,8 +95,28 @@ export async function requireAuth(
     return;
   }
 
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: session.user.tenantId || "default" }
+  });
+  if (tenant && !tenant.isActive) {
+    reply.code(403).send({ error: `Akun Site / Tenant "${tenant.name}" sedang dinonaktifkan` });
+    return;
+  }
+  if (tenant?.expiredAt && tenant.expiredAt < new Date()) {
+    reply.code(403).send({ error: `Masa sewa Site / Tenant "${tenant.name}" telah berakhir` });
+    return;
+  }
+
+  const isSuperAdmin =
+    session.user.role.permissions.includes("*") &&
+    (session.user.tenantId === "default" || !session.user.tenantId);
+
   request.authUser = {
     id: session.user.id,
+    tenantId: session.user.tenantId || "default",
+    tenantCode: tenant?.code || "utama",
+    tenantName: tenant?.name || "Site Utama",
+    isSuperAdmin,
     username: session.user.username,
     fullName: session.user.fullName,
     roleId: session.user.roleId,
@@ -100,6 +124,27 @@ export async function requireAuth(
     permissions: session.user.role.permissions,
     sessionId: session.id
   };
+}
+
+export function getEffectiveTenantId(request: FastifyRequest): string {
+  const user = request.authUser;
+  if (!user) return "default";
+  const headerTenant = String(request.headers["x-tenant-id"] || "").trim();
+  if (user.isSuperAdmin && headerTenant && headerTenant !== "ALL") {
+    return headerTenant;
+  }
+  return user.tenantId || "default";
+}
+
+export async function requireSuperAdmin(
+  request: FastifyRequest,
+  reply: FastifyReply
+): Promise<void> {
+  await requireAuth(request, reply);
+  if (reply.sent || !request.authUser) return;
+  if (!request.authUser.isSuperAdmin) {
+    reply.code(403).send({ error: "Hanya Super Admin Site Utama yang dapat mengelola akun multi-site" });
+  }
 }
 
 export function requirePermission(permission: string) {

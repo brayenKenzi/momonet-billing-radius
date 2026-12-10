@@ -4,6 +4,8 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const token =
     typeof window !== "undefined" ? localStorage.getItem("br_token") : null;
+  const activeTenant =
+    typeof window !== "undefined" ? localStorage.getItem("br_active_tenant") : null;
 
   const headers = new Headers(init?.headers || {});
   if (!headers.has("Content-Type") && init?.body && typeof init.body === "string") {
@@ -11,6 +13,9 @@ export async function apiFetch<T>(
   }
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
+  }
+  if (activeTenant && !headers.has("x-tenant-id")) {
+    headers.set("x-tenant-id", activeTenant);
   }
 
   const res = await fetch(path, {
@@ -70,6 +75,11 @@ export function escapeHtml(raw: string | null | undefined): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+export function sanitizeHexColor(raw: string | null | undefined, fallback = "#007BFF"): string {
+  if (!raw) return fallback;
+  return /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim() : fallback;
 }
 
 export function fmtDateTime(iso: string | Date | null | undefined): string {

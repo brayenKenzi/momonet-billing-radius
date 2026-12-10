@@ -7,6 +7,7 @@ import { registerSystemRoutes } from "./routes/system.routes";
 import { registerVoucherMitraRoutes } from "./routes/voucher-mitra.routes";
 import { registerPortalTicketFtthRoutes } from "./routes/portal-ticket-ftth.routes";
 import { registerNetworkAutomationRoutes } from "./routes/network-automation.routes";
+import { prisma } from "./lib/db";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -96,6 +97,24 @@ async function bootstrap() {
   await registerVoucherMitraRoutes(app);
   await registerPortalTicketFtthRoutes(app);
   await registerNetworkAutomationRoutes(app);
+
+  await prisma.tenant
+    .upsert({
+      where: { id: "default" },
+      update: {},
+      create: {
+        id: "default",
+        code: "utama",
+        name: "Site Utama",
+        planName: "UNLIMITED",
+        maxRouters: 0,
+        maxCustomers: 0,
+        maxVouchers: 0,
+        monthlyFee: 0,
+        isActive: true
+      }
+    })
+    .catch(() => null);
 
   const port = Number(process.env.API_PORT || 4101);
   await app.listen({ port, host: "0.0.0.0" });

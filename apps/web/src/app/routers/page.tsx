@@ -150,6 +150,8 @@ export default function RoutersPage() {
   const [ontRoutesScript, setOntRoutesScript] = useState("");
   const [ontSites, setOntSites] = useState<Array<RouterIpPlan & { name: string; ipAddress: string; isActive: boolean }>>([]);
   const [subnetPrefix, setSubnetPrefix] = useState("20");
+  const [autoSegmentBusy, setAutoSegmentBusy] = useState(false);
+  const [triedCidrs, setTriedCidrs] = useState<string[]>([]);
   const [tipsOpen, setTipsOpen] = useState(false);
 
   const [form, setForm] = useState({
@@ -196,21 +198,34 @@ export default function RoutersPage() {
     return () => clearTimeout(t);
   }, [modalOpen, form.activeCidr]);
 
-  const handlePickNextCidr = async (prefix = subnetPrefix) => {
+  const handlePickNextCidr = async (prefix = subnetPrefix, resetTried = false) => {
+    setAutoSegmentBusy(true);
     try {
+      const nextExclude = resetTried
+        ? []
+        : Array.from(new Set([...triedCidrs, ...(form.activeCidr.trim() ? [form.activeCidr.trim()] : [])]));
+      const qs = new URLSearchParams({ prefix });
+      if (nextExclude.length > 0) qs.set("exclude", nextExclude.join(","));
       const next = await apiFetch<{ cidr: string; ipPlan: RouterIpPlan }>(
-        `/api/routers/next-cidr?prefix=${encodeURIComponent(prefix)}`
+        `/api/routers/next-cidr?${qs.toString()}`
       );
       setForm((prev) => ({ ...prev, activeCidr: next.cidr }));
       setLivePlan(next.ipPlan);
-    } catch {
-      // Abaikan jika gagal fetch
+      setTriedCidrs(resetTried ? [next.cidr] : [...nextExclude, next.cidr]);
+    } catch (err) {
+      setNotice({
+        type: "error",
+        message: err instanceof Error ? err.message : "Gagal mencari segment IP bebas"
+      });
+    } finally {
+      setAutoSegmentBusy(false);
     }
   };
 
   const openAdd = () => {
     setEditId(null);
     setSubnetPrefix("20");
+    setTriedCidrs([]);
     setForm({
       name: "",
       connectionType: "VPN_RADIUS",
@@ -616,8 +631,15 @@ export default function RoutersPage() {
                     placeholder="Otomatis dialokasikan (misal 10.201.0.1/20)"
                     className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
-                  <Button type="button" size="sm" variant="secondary" onClick={() => handlePickNextCidr(subnetPrefix)}>
-                    <Sparkles className="h-3.5 w-3.5 text-teal-600" /> Auto Segment
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={autoSegmentBusy}
+                    onClick={() => void handlePickNextCidr(subnetPrefix)}
+                  >
+                    <Sparkles className={`h-3.5 w-3.5 text-teal-600 ${autoSegmentBusy ? "animate-spin" : ""}`} />{" "}
+                    {autoSegmentBusy ? "Mencari..." : "Auto Segment"}
                   </Button>
                 </div>
               </div>
@@ -626,7 +648,7 @@ export default function RoutersPage() {
                 value={subnetPrefix}
                 onChange={(e) => {
                   setSubnetPrefix(e.target.value);
-                  handlePickNextCidr(e.target.value);
+                  void handlePickNextCidr(e.target.value, true);
                 }}
               >
                 <option value="20">/20 (4.094 IP/Site)</option>

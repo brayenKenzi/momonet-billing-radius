@@ -6,7 +6,7 @@ import {
   tripayCreateSchema
 } from "@momonet/shared";
 import { prisma } from "../lib/db";
-import { requirePermission } from "../lib/auth";
+import { getEffectiveTenantId, requirePermission } from "../lib/auth";
 import {
   calculatePpnAmount,
   computeNextIsolateDate,
@@ -24,8 +24,11 @@ import { buildInvoiceVariables, queueTriggerNotification } from "../services/fon
 
 export async function registerBillingRoutes(app: FastifyInstance) {
   app.get("/api/invoices", { preHandler: [requirePermission("billing.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const q = request.query as { status?: string; search?: string };
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = {
+      subscription: { tenantId }
+    };
     if (q.status === "UNPAID") {
       where.status = { in: ["UNPAID", "SUSPENDED"] };
     } else if (q.status === "PAID") {
@@ -50,6 +53,7 @@ export async function registerBillingRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/invoices/generate-batch", { preHandler: [requirePermission("billing.generate")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const setting = await prisma.billingSetting.upsert({
       where: { id: "default" },
       update: {},
@@ -57,7 +61,7 @@ export async function registerBillingRoutes(app: FastifyInstance) {
     });
     const now = new Date();
     const subs = await prisma.subscription.findMany({
-      where: { status: { in: ["ACTIVE", "ISOLATED"] } },
+      where: { tenantId, status: { in: ["ACTIVE", "ISOLATED"] } },
       include: { customer: true, profile: true }
     });
 
@@ -387,8 +391,10 @@ export async function registerBillingRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get("/api/pg-transactions", { preHandler: [requirePermission("billing.view")] }, async () => {
+  app.get("/api/pg-transactions", { preHandler: [requirePermission("billing.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.pgTransaction.findMany({
+      where: { invoice: { subscription: { tenantId } } },
       include: { invoice: { include: { subscription: { include: { customer: true } } } } },
       orderBy: { createdAt: "desc" },
       take: 200

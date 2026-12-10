@@ -3,7 +3,7 @@ import { FastifyInstance } from "fastify";
 import { ALL_PERMISSIONS, waConfigSchema, waSendSchema } from "@momonet/shared";
 import { prisma } from "../lib/db";
 import { encryptSecret, hashPassword } from "../lib/crypto";
-import { requireAuth, requirePermission } from "../lib/auth";
+import { getEffectiveTenantId, requireAuth, requirePermission, requireSuperAdmin } from "../lib/auth";
 import { createRateLimiter } from "../lib/rate-limit";
 import { createAndEnqueueWaLog } from "../services/fonnte.service";
 import {
@@ -534,8 +534,10 @@ export async function registerSystemRoutes(app: FastifyInstance) {
   });
 
   // Admin, Roles & Audit Logs (/admin & /logs)
-  app.get("/api/admin/users", { preHandler: [requirePermission("admin.manage")] }, async () => {
+  app.get("/api/admin/users", { preHandler: [requirePermission("admin.manage")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const users = await prisma.user.findMany({
+      where: { tenantId },
       include: {
         role: true,
         sessions: { where: { expiresAt: { gt: new Date() } }, take: 1, orderBy: { createdAt: "desc" } }
@@ -550,6 +552,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/admin/users", { preHandler: [requirePermission("admin.manage")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const b = (request.body || {}) as {
       fullName: string;
       username: string;
@@ -563,6 +566,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     }
     const user = await prisma.user.create({
       data: {
+        tenantId,
         fullName: b.fullName,
         username: b.username,
         phone: b.phone || null,
@@ -631,6 +635,208 @@ export async function registerSystemRoutes(app: FastifyInstance) {
 
   app.delete("/api/logs", { preHandler: [requirePermission("admin.manage")] }, async () => {
     await prisma.auditLog.deleteMany({});
+    return { ok: true };
+  });
+
+  // === MULTI-SITE / AKUN PENYEWA RADIUS (/tenants) ===
+  app.get("/api/tenants/switchable", { preHandler: [requireAuth] }, async (request) => {
+    if (request.authUser?.isSuperAdmin) {
+      return prisma.tenant.findMany({
+        where: { isActive: true },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, code: true, name: true, planName: true }
+      });
+    }
+    return prisma.tenant.findMany({
+      where: { id: request.authUser?.tenantId || "default" },
+      select: { id: true, code: true, name: true, planName: true }
+    });
+  });
+
+  app.get("/api/tenants", { preHandler: [requireSuperAdmin] }, async () => {
+    const tenants = await prisma.tenant.findMany({ orderBy: { createdAt: "asc" } });
+    const [userCounts, routerCounts, subCounts, voucherCounts] = await Promise.all([
+      prisma.user.groupBy({ by: ["tenantId"], _count: { id: true } }),
+      prisma.nasDevice.groupBy({ by: ["tenantId"], _count: { id: true } }),
+      prisma.subscription.groupBy({ by: ["tenantId"], _count: { id: true } }),
+      prisma.voucher.groupBy({ by: ["tenantId"], _count: { id: true } })
+    ]);
+    const toMap = (rows: Array<{ tenantId: string; _count: { id: number } }>) =>
+      new Map(rows.map((r) => [r.tenantId, r._count.id]));
+    const uMap = toMap(userCounts);
+    const rMap = toMap(routerCounts);
+    const sMap = toMap(subCounts);
+    const vMap = toMap(voucherCounts);
+
+    return tenants.map((t) => ({
+      ...t,
+      stats: {
+        users: uMap.get(t.id) || 0,
+        routers: rMap.get(t.id) || 0,
+        customers: sMap.get(t.id) || 0,
+        vouchers: vMap.get(t.id) || 0
+      }
+    }));
+  });
+
+  app.post("/api/tenants", { preHandler: [requireSuperAdmin] }, async (request, reply) => {
+    const b = (request.body || {}) as {
+      code?: string;
+      name?: string;
+      domain?: string;
+      ownerName?: string;
+      ownerPhone?: string;
+      planName?: string;
+      maxRouters?: number;
+      maxCustomers?: number;
+      maxVouchers?: number;
+      monthlyFee?: number;
+      radiusPrefix?: string;
+      expiredAt?: string | null;
+      note?: string;
+      adminFullName?: string;
+      adminUsername?: string;
+      adminPassword?: string;
+    };
+    const cleanCode = (b.code || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "");
+    const cleanName = (b.name || "").trim();
+    if (!cleanCode || cleanCode.length < 2 || !cleanName) {
+      return reply.code(400).send({ error: "Kode Site (minimal 2 huruf/angka) dan Nama Site wajib diisi" });
+    }
+    if (!b.adminUsername || b.adminUsername.trim().length < 3 || !b.adminPassword || b.adminPassword.length < 6) {
+      return reply.code(400).send({ error: "Username admin (min 3 karakter) & Password admin (min 6 karakter) wajib diisi" });
+    }
+
+    const adminRole = await prisma.role.findFirst({
+      where: {
+        OR: [{ name: "ADMIN" }, { name: "SUPERADMIN" }, { permissions: { has: "*" } }]
+      },
+      orderBy: { createdAt: "asc" }
+    });
+    if (!adminRole) {
+      return reply.code(500).send({ error: "Role admin default tidak ditemukan" });
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({
+        data: {
+          code: cleanCode,
+          name: cleanName,
+          domain: b.domain?.trim() || null,
+          ownerName: b.ownerName?.trim() || null,
+          ownerPhone: b.ownerPhone?.trim() || null,
+          planName: (b.planName || "UNLIMITED").trim() || "UNLIMITED",
+          maxRouters: Math.max(0, Number(b.maxRouters) || 0),
+          maxCustomers: Math.max(0, Number(b.maxCustomers) || 0),
+          maxVouchers: Math.max(0, Number(b.maxVouchers) || 0),
+          monthlyFee: Math.max(0, Number(b.monthlyFee) || 0),
+          radiusPrefix: (b.radiusPrefix || "").trim().toUpperCase(),
+          expiredAt: b.expiredAt ? new Date(b.expiredAt) : null,
+          note: b.note?.trim() || null,
+          isActive: true
+        }
+      });
+
+      await tx.region.create({
+        data: {
+          tenantId: tenant.id,
+          name: "Pusat",
+          description: `Wilayah default ${tenant.name}`
+        }
+      });
+
+      const adminUser = await tx.user.create({
+        data: {
+          tenantId: tenant.id,
+          fullName: (b.adminFullName || `Admin ${cleanName}`).trim(),
+          username: b.adminUsername!.trim(),
+          phone: b.ownerPhone?.trim() || null,
+          passwordHash: hashPassword(b.adminPassword!),
+          roleId: adminRole.id,
+          isActive: true
+        }
+      });
+
+      return { tenant, adminUsername: adminUser.username };
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: request.authUser?.id,
+        actorName: request.authUser?.fullName || "Super Admin",
+        ipAddress: request.ip,
+        action: "CREATE_TENANT",
+        detail: `Buat Akun Site/Penyewa RADIUS ${created.tenant.name} (${created.tenant.code}) dengan admin ${created.adminUsername}`
+      }
+    });
+
+    return reply.code(201).send(created);
+  });
+
+  app.put("/api/tenants/:id", { preHandler: [requireSuperAdmin] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const b = (request.body || {}) as {
+      name?: string;
+      domain?: string | null;
+      ownerName?: string | null;
+      ownerPhone?: string | null;
+      planName?: string;
+      maxRouters?: number;
+      maxCustomers?: number;
+      maxVouchers?: number;
+      monthlyFee?: number;
+      radiusPrefix?: string;
+      isActive?: boolean;
+      expiredAt?: string | null;
+      note?: string | null;
+    };
+    if (id === "default" && b.isActive === false) {
+      return reply.code(400).send({ error: "Site Utama tidak dapat dinonaktifkan" });
+    }
+    const updated = await prisma.tenant.update({
+      where: { id },
+      data: {
+        ...(b.name !== undefined ? { name: b.name.trim() } : {}),
+        ...(b.domain !== undefined ? { domain: b.domain?.trim() || null } : {}),
+        ...(b.ownerName !== undefined ? { ownerName: b.ownerName?.trim() || null } : {}),
+        ...(b.ownerPhone !== undefined ? { ownerPhone: b.ownerPhone?.trim() || null } : {}),
+        ...(b.planName !== undefined ? { planName: b.planName.trim() || "UNLIMITED" } : {}),
+        ...(b.maxRouters !== undefined ? { maxRouters: Math.max(0, Number(b.maxRouters) || 0) } : {}),
+        ...(b.maxCustomers !== undefined ? { maxCustomers: Math.max(0, Number(b.maxCustomers) || 0) } : {}),
+        ...(b.maxVouchers !== undefined ? { maxVouchers: Math.max(0, Number(b.maxVouchers) || 0) } : {}),
+        ...(b.monthlyFee !== undefined ? { monthlyFee: Math.max(0, Number(b.monthlyFee) || 0) } : {}),
+        ...(b.radiusPrefix !== undefined ? { radiusPrefix: b.radiusPrefix.trim().toUpperCase() } : {}),
+        ...(b.isActive !== undefined ? { isActive: Boolean(b.isActive) } : {}),
+        ...(b.expiredAt !== undefined ? { expiredAt: b.expiredAt ? new Date(b.expiredAt) : null } : {}),
+        ...(b.note !== undefined ? { note: b.note?.trim() || null } : {})
+      }
+    });
+    return updated;
+  });
+
+  app.delete("/api/tenants/:id", { preHandler: [requireSuperAdmin] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (id === "default") {
+      return reply.code(400).send({ error: "Site Utama (default) tidak dapat dihapus" });
+    }
+    const [nasCnt, subCnt, vcCnt] = await Promise.all([
+      prisma.nasDevice.count({ where: { tenantId: id } }),
+      prisma.subscription.count({ where: { tenantId: id } }),
+      prisma.voucher.count({ where: { tenantId: id } })
+    ]);
+    if (nasCnt + subCnt + vcCnt > 0) {
+      return reply.code(400).send({
+        error: `Site masih memiliki ${nasCnt} router, ${subCnt} pelanggan, dan ${vcCnt} voucher.`
+      });
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.region.deleteMany({ where: { tenantId: id } });
+      await tx.user.deleteMany({ where: { tenantId: id } });
+      await tx.tenant.delete({ where: { id } });
+    });
     return { ok: true };
   });
 }

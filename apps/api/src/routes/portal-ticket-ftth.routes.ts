@@ -3,7 +3,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { odcSchema, odpSchema, ticketSchema } from "@momonet/shared";
 import { prisma } from "../lib/db";
 import { decryptSecret, encryptSecret, hashToken, signJwt, verifyJwt } from "../lib/crypto";
-import { requireAuth, requirePermission } from "../lib/auth";
+import { getEffectiveTenantId, requireAuth, requirePermission } from "../lib/auth";
 import { createRateLimiter } from "../lib/rate-limit";
 import { computeTicketSlaMinutes, sendTelegramAlert } from "../services/telegram.service";
 import { buildTicketVariables, createAndEnqueueWaLog, queueTriggerNotification } from "../services/fonnte.service";
@@ -43,8 +43,10 @@ async function requireClientAuth(request: FastifyRequest, reply: FastifyReply) {
 
 export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   // === TIKET GANGGUAN & BOT TELEGRAM ===
-  app.get("/api/tickets", { preHandler: [requirePermission("tiket.view")] }, async () => {
+  app.get("/api/tickets", { preHandler: [requirePermission("tiket.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const rows = await prisma.ticket.findMany({
+      where: { tenantId },
       include: { customer: true, replies: { orderBy: { createdAt: "asc" } } },
       orderBy: { createdAt: "desc" },
       take: 200
@@ -56,6 +58,7 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/tickets", { preHandler: [requirePermission("tiket.create")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = ticketSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Data tiket tidak valid" });
     const customer = await prisma.customer.findUnique({
@@ -67,6 +70,7 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
     const ticketNumber = `TKT-${Date.now().toString().slice(-6)}`;
     const created = await prisma.ticket.create({
       data: {
+        tenantId,
         ticketNumber,
         customerId: customer.id,
         title: parsed.data.title,
@@ -200,21 +204,26 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   });
 
   // === ODC, ODP & MAP FTTH ===
-  app.get("/api/odc", { preHandler: [requirePermission("ftth.view")] }, async () => {
+  app.get("/api/odc", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.odc.findMany({
+      where: { tenantId },
       include: { region: true, _count: { select: { odps: true } } },
       orderBy: { code: "asc" }
     });
   });
 
   app.post("/api/odc", { preHandler: [requirePermission("ftth.create")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = odcSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Data ODC tidak valid" });
-    return reply.code(201).send(await prisma.odc.create({ data: parsed.data }));
+    return reply.code(201).send(await prisma.odc.create({ data: { ...parsed.data, tenantId } }));
   });
 
-  app.get("/api/odp", { preHandler: [requirePermission("ftth.view")] }, async () => {
+  app.get("/api/odp", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const rows = await prisma.odp.findMany({
+      where: { tenantId },
       include: { region: true, odc: true },
       orderBy: { code: "asc" }
     });
@@ -226,9 +235,10 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/odp", { preHandler: [requirePermission("ftth.create")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = odpSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Data ODP tidak valid" });
-    return reply.code(201).send(await prisma.odp.create({ data: parsed.data }));
+    return reply.code(201).send(await prisma.odp.create({ data: { ...parsed.data, tenantId } }));
   });
 
   app.put("/api/odp/:id", { preHandler: [requirePermission("ftth.update")] }, async (request, reply) => {
@@ -315,12 +325,14 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get("/api/map/pelanggan", { preHandler: [requirePermission("ftth.view")] }, async () => {
+  app.get("/api/map/pelanggan", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const [subs, onlineSessions, nmsOnus] = await Promise.all([
       prisma.subscription.findMany({
+        where: { tenantId },
         include: { customer: true, profile: true, region: true, nas: true }
       }),
-      listOnlineSessions(1000).catch(() => []),
+      listOnlineSessions(10000).catch(() => []),
       prisma.nmsOnuCache
         .findMany({
           where: {
@@ -363,8 +375,13 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
           customerName: s.customer.name,
           phone: s.customer.phone,
           profileName: s.profile.name,
+          profilePrice: s.profile.price,
+          profileColor: s.profile.color || "#007BFF",
           nasName: s.nas.name,
           status: s.status,
+          installDate: s.installDate,
+          activeDate: s.activeDate,
+          isolateDate: s.isolateDate,
           address: s.installAddress,
           regionId: s.regionId || null,
           regionName: s.region?.name || null,
@@ -552,8 +569,9 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get("/api/map/odp", { preHandler: [requirePermission("ftth.view")] }, async () => {
-    const odps = await prisma.odp.findMany({ include: { region: true } });
+  app.get("/api/map/odp", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const odps = await prisma.odp.findMany({ where: { tenantId }, include: { region: true } });
     return odps
       .map((o) => ({
         id: o.id,

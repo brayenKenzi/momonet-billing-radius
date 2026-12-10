@@ -76,6 +76,26 @@ enum WaTriggerType {
   KIRIM_VOUCHER
 }
 
+model Tenant {
+  id           String    @id @default(cuid())
+  code         String    @unique
+  name         String
+  domain       String?
+  ownerName    String?
+  ownerPhone   String?
+  planName     String    @default("UNLIMITED")
+  maxRouters   Int       @default(0)
+  maxCustomers Int       @default(0)
+  maxVouchers  Int       @default(0)
+  monthlyFee   Int       @default(0)
+  radiusPrefix String    @default("")
+  isActive     Boolean   @default(true)
+  expiredAt    DateTime?
+  note         String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
 model Role {
   id          String   @id @default(cuid())
   name        String   @unique
@@ -89,6 +109,7 @@ model Role {
 
 model User {
   id           String        @id @default(cuid())
+  tenantId     String        @default("default")
   fullName     String
   username     String        @unique
   email        String?
@@ -105,6 +126,8 @@ model User {
   updatedAt    DateTime      @updatedAt
   sessions     UserSession[]
   auditLogs    AuditLog[]
+
+  @@index([tenantId])
 }
 
 model UserSession {
@@ -145,16 +168,21 @@ model ApiKey {
 
 model Region {
   id            String         @id @default(cuid())
-  name          String         @unique
+  tenantId      String         @default("default")
+  name          String
   description   String?
   createdAt     DateTime       @default(now())
   subscriptions Subscription[]
   odps          Odp[]
   odcs          Odc[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
 }
 
 model NasDevice {
   id                String         @id @default(cuid())
+  tenantId          String         @default("default")
   name              String
   connectionType    String         @default("LAN_MGMT")
   ipAddress         String         @unique
@@ -186,37 +214,56 @@ model NasDevice {
   subscriptions     Subscription[]
   vouchers          Voucher[]
   voucherBatches    VoucherBatch[]
+
+  @@index([tenantId])
 }
 
 model Mitra {
-  id            String           @id @default(cuid())
-  name          String
-  category      String           @default("RESELLER")
-  phone         String
-  email         String?
-  address       String?
-  balance       Int              @default(0)
-  debtLimit     Int              @default(0)
-  uniqueCode    String?
-  commissionPct Float            @default(0)
-  isActive      Boolean          @default(true)
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
-  subscriptions Subscription[]
-  vouchers      Voucher[]
-  voucherBatches VoucherBatch[]
-  mutations     WalletMutation[]
-  topupInvoices TopupInvoice[]
+  id               String           @id @default(cuid())
+  tenantId         String           @default("default")
+  name             String
+  category         String           @default("RESELLER")
+  identityNumber   String?
+  phone            String
+  email            String?
+  address          String?
+  username         String?          @unique
+  passwordHash     String?
+  joinedAt         DateTime         @default(now())
+  balance          Int              @default(0)
+  debtLimit        Int              @default(0)
+  uniqueCode       String?
+  billerCommission Int              @default(0)
+  commissionPct    Float            @default(0)
+  otpEnabled       Boolean          @default(false)
+  allowedRouters   String[]         @default(["ALL"])
+  allowedServers   String[]         @default(["ALL"])
+  allowedProfiles  String[]         @default(["ALL"])
+  lastLoginAt      DateTime?
+  lastLoginIp      String?
+  lastDevice       String?
+  isActive         Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  subscriptions    Subscription[]
+  vouchers         Voucher[]
+  voucherBatches   VoucherBatch[]
+  mutations        WalletMutation[]
+  topupInvoices    TopupInvoice[]
+
+  @@index([tenantId])
 }
 
 model ServiceProfile {
   id              String          @id @default(cuid())
+  tenantId        String          @default("default")
   name            String
+  color           String          @default("#007BFF")
   serviceCategory ServiceCategory @default(PPP)
   tierType        TierType        @default(RUMAHAN)
   mediaType       MediaType       @default(FIBER_OPTIC)
   radiusGroup     String          @unique
-  rateLimit       String
+  rateLimit       String          @default("")
   framedPool      String?
   sharedUsers     Int             @default(1)
   activeDays      Int             @default(30)
@@ -227,10 +274,13 @@ model ServiceProfile {
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
   subscriptions   Subscription[]
+
+  @@index([tenantId])
 }
 
 model Customer {
   id            String               @id @default(cuid())
+  tenantId      String               @default("default")
   customerCode  String               @unique
   name          String
   phone         String
@@ -245,10 +295,13 @@ model Customer {
   otps          ClientOtp[]
   topups        ClientWalletTopup[]
   walletLedger  ClientWalletLedger[]
+
+  @@index([tenantId])
 }
 
 model Subscription {
   id              String             @id @default(cuid())
+  tenantId        String             @default("default")
   serviceNumber   String             @unique
   customerId      String
   customer        Customer           @relation(fields: [customerId], references: [id])
@@ -283,6 +336,8 @@ model Subscription {
   updatedAt       DateTime           @updatedAt
   invoices        Invoice[]
   stopRecord      SubscriptionStop?
+
+  @@index([tenantId])
 }
 
 model SubscriptionStop {
@@ -457,12 +512,21 @@ model SystemSetting {
 // === Entitas Phase 2–4 ===
 model VoucherProfile {
   id             String         @id @default(cuid())
+  tenantId       String         @default("default")
   name           String
+  color          String         @default("#007BFF")
   radiusGroup    String         @unique
-  rateLimit      String
+  addressList    String?
+  rateLimit      String         @default("")
   sharedUsers    Int            @default(1)
+  quotaUnit      String         @default("UNLIMITED")
+  quotaValue     Int            @default(0)
   quotaMb        Int?
+  durationUnit   String         @default("UNLIMITED")
+  durationValue  Int            @default(0)
   durationMin    Int?
+  activeUnit     String         @default("HARI")
+  activeValue    Int            @default(1)
   activeDays     Int            @default(1)
   hpp            Int            @default(0)
   commission     Int            @default(0)
@@ -471,10 +535,13 @@ model VoucherProfile {
   createdAt      DateTime       @default(now())
   vouchers       Voucher[]
   voucherBatches VoucherBatch[]
+
+  @@index([tenantId])
 }
 
 model VoucherBatch {
   id         String         @id @default(cuid())
+  tenantId   String         @default("default")
   batchCode  String         @unique
   profileId  String
   profile    VoucherProfile @relation(fields: [profileId], references: [id])
@@ -489,6 +556,8 @@ model VoucherBatch {
   createdBy  String?
   createdAt  DateTime       @default(now())
   vouchers   Voucher[]
+
+  @@index([tenantId])
 }
 
 model VoucherTemplate {
@@ -504,6 +573,7 @@ model VoucherTemplate {
 
 model Voucher {
   id          String         @id @default(cuid())
+  tenantId    String         @default("default")
   code        String         @unique
   username    String         @unique
   password    String
@@ -524,6 +594,7 @@ model Voucher {
   createdAt   DateTime       @default(now())
 
   @@index([status, createdAt])
+  @@index([tenantId])
 }
 
 model TopupInvoice {
@@ -568,6 +639,7 @@ model Coupon {
 
 model OperatingTransaction {
   id          String   @id @default(cuid())
+  tenantId    String   @default("default")
   trxDate     DateTime @default(now())
   category    String
   type        String   // INCOME | EXPENSE
@@ -576,10 +648,13 @@ model OperatingTransaction {
   qty         Int      @default(1)
   total       Int
   createdAt   DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 model Odc {
   id          String   @id @default(cuid())
+  tenantId    String   @default("default")
   code        String   @unique
   name        String
   totalPort   Int      @default(24)
@@ -589,10 +664,13 @@ model Odc {
   coordinates String?
   createdAt   DateTime @default(now())
   odps        Odp[]
+
+  @@index([tenantId])
 }
 
 model Odp {
   id          String   @id @default(cuid())
+  tenantId    String   @default("default")
   code        String   @unique
   brand       String?
   odcId       String?
@@ -605,6 +683,8 @@ model Odp {
   location    String?
   coordinates String?
   createdAt   DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 model Olt {
@@ -622,6 +702,7 @@ model Olt {
 
 model Ticket {
   id           String        @id @default(cuid())
+  tenantId     String        @default("default")
   ticketNumber String        @unique
   customerId   String
   customer     Customer      @relation(fields: [customerId], references: [id])
@@ -636,6 +717,8 @@ model Ticket {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   replies      TicketReply[]
+
+  @@index([tenantId])
 }
 
 model TicketReply {

@@ -18,7 +18,8 @@ async function proxyRequest(
     "user-agent",
     "x-callback-signature",
     "x-forwarded-for",
-    "x-real-ip"
+    "x-real-ip",
+    "x-tenant-id"
   ];
   for (const name of forwardHeaders) {
     const val = request.headers.get(name);

@@ -9,7 +9,8 @@ import {
   voucherTemplateSchema
 } from "@momonet/shared";
 import { prisma } from "../lib/db";
-import { requirePermission } from "../lib/auth";
+import { hashPassword } from "../lib/crypto";
+import { getEffectiveTenantId, requirePermission } from "../lib/auth";
 import {
   calculateBhpUso,
   canMitraAfford,
@@ -23,31 +24,130 @@ import {
 import { listOfflineSessions, listOnlineSessions } from "../services/radius-sync.service";
 import { enqueueCoaDisconnect } from "../lib/queues";
 
+function resolveVoucherCompute(d: {
+  quotaUnit: string;
+  quotaValue: number;
+  durationUnit: string;
+  durationValue: number;
+  activeUnit: string;
+  activeValue: number;
+  price: number;
+  commission: number;
+}) {
+  const quotaMb =
+    d.quotaUnit === "UNLIMITED" || d.quotaValue <= 0
+      ? null
+      : d.quotaUnit === "GB"
+        ? d.quotaValue * 1024
+        : d.quotaValue;
+  const durationMin =
+    d.durationUnit === "UNLIMITED" || d.durationValue <= 0
+      ? null
+      : d.durationUnit === "HARI"
+        ? d.durationValue * 1440
+        : d.durationUnit === "JAM"
+          ? d.durationValue * 60
+          : d.durationValue;
+  const activeTotalMin =
+    d.activeUnit === "HARI"
+      ? d.activeValue * 1440
+      : d.activeUnit === "JAM"
+        ? d.activeValue * 60
+        : d.activeValue;
+  if (durationMin !== null && durationMin > activeTotalMin) {
+    throw new Error("Nilai durasi harus lebih kecil atau sama dengan Masa Aktif");
+  }
+  const activeDays = Math.max(1, Math.ceil(activeTotalMin / 1440));
+  const hpp = Math.max(0, d.price - d.commission);
+  return { quotaMb, durationMin, activeDays, hpp };
+}
+
 export async function registerVoucherMitraRoutes(app: FastifyInstance) {
   // === MITRA / RESELLER ===
-  app.get("/api/mitra", { preHandler: [requirePermission("mitra.view")] }, async () => {
-    return prisma.mitra.findMany({
-      include: { _count: { select: { vouchers: true, subscriptions: true } } },
-      orderBy: { createdAt: "desc" }
-    });
+  app.get("/api/mitra", { preHandler: [requirePermission("mitra.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const [rows, unusedGroups] = await Promise.all([
+      prisma.mitra.findMany({
+        where: { tenantId },
+        include: { _count: { select: { vouchers: true, subscriptions: true } } },
+        orderBy: { createdAt: "desc" }
+      }),
+      prisma.voucher.groupBy({
+        by: ["mitraId"],
+        where: { tenantId, status: "UNUSED", mitraId: { not: null } },
+        _count: { id: true }
+      })
+    ]);
+    const unusedMap = new Map(unusedGroups.map((g) => [g.mitraId!, g._count.id]));
+    return rows.map((m) => ({
+      ...m,
+      passwordHash: undefined,
+      unusedVouchers: unusedMap.get(m.id) || 0
+    }));
+  });
+
+  app.post("/api/mitra/bulk", { preHandler: [requirePermission("mitra.update")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
+    const b = (request.body || {}) as { ids?: string[]; action?: string };
+    const ids = Array.isArray(b.ids) ? Array.from(new Set(b.ids.filter(Boolean))) : [];
+    if (ids.length === 0) return reply.code(400).send({ error: "Pilih minimal 1 mitra" });
+    if (b.action === "SET_ACTIVE" || b.action === "SET_INACTIVE") {
+      await prisma.mitra.updateMany({
+        where: { id: { in: ids }, tenantId },
+        data: { isActive: b.action === "SET_ACTIVE" }
+      });
+      return { ok: true, affected: ids.length };
+    }
+    if (b.action === "DELETE") {
+      await prisma.mitra.deleteMany({ where: { id: { in: ids }, tenantId } });
+      return { ok: true, affected: ids.length };
+    }
+    return reply.code(400).send({ error: "Aksi tidak valid" });
   });
 
   app.post("/api/mitra", { preHandler: [requirePermission("mitra.create")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = mitraSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data mitra tidak valid" });
     }
-    const created = await prisma.mitra.create({ data: parsed.data });
-    return reply.code(201).send(created);
+    const { password, joinedAt, username, ...rest } = parsed.data;
+    const cleanUsername = username?.trim() || null;
+    const created = await prisma.mitra.create({
+      data: {
+        ...rest,
+        tenantId,
+        email: rest.email?.trim() || null,
+        identityNumber: rest.identityNumber?.trim() || null,
+        uniqueCode: rest.uniqueCode?.trim() || null,
+        username: cleanUsername,
+        ...(password && password.trim() ? { passwordHash: hashPassword(password.trim()) } : {}),
+        ...(joinedAt ? { joinedAt: new Date(joinedAt) } : {})
+      }
+    });
+    return reply.code(201).send({ ...created, passwordHash: undefined });
   });
 
   app.put("/api/mitra/:id", { preHandler: [requirePermission("mitra.update")] }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const parsed = mitraSchema.partial().safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: "Data mitra tidak valid" });
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data mitra tidak valid" });
     }
-    return prisma.mitra.update({ where: { id }, data: parsed.data });
+    const { password, joinedAt, username, ...rest } = parsed.data;
+    const updated = await prisma.mitra.update({
+      where: { id },
+      data: {
+        ...rest,
+        ...(rest.email !== undefined ? { email: rest.email?.trim() || null } : {}),
+        ...(rest.identityNumber !== undefined ? { identityNumber: rest.identityNumber?.trim() || null } : {}),
+        ...(rest.uniqueCode !== undefined ? { uniqueCode: rest.uniqueCode?.trim() || null } : {}),
+        ...(username !== undefined ? { username: username?.trim() || null } : {}),
+        ...(password && password.trim() ? { passwordHash: hashPassword(password.trim()) } : {}),
+        ...(joinedAt ? { joinedAt: new Date(joinedAt) } : {})
+      }
+    });
+    return { ...updated, passwordHash: undefined };
   });
 
   app.delete("/api/mitra/:id", { preHandler: [requirePermission("mitra.delete")] }, async (request) => {
@@ -131,14 +231,39 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
   });
 
   // === VOUCHER PROFILES ===
-  app.get("/api/voucher-profiles", { preHandler: [requirePermission("voucher.view")] }, async () => {
+  app.get("/api/voucher-profiles", { preHandler: [requirePermission("voucher.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.voucherProfile.findMany({
+      where: { tenantId },
       include: { _count: { select: { vouchers: true } } },
       orderBy: { price: "asc" }
     });
   });
 
+  app.post("/api/voucher-profiles/bulk", { preHandler: [requirePermission("voucher.update")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
+    const b = (request.body || {}) as { ids?: string[]; action?: string };
+    const ids = Array.isArray(b.ids) ? Array.from(new Set(b.ids.filter(Boolean))) : [];
+    if (ids.length === 0) return reply.code(400).send({ error: "Pilih minimal 1 profile" });
+
+    if (b.action === "SET_ACTIVE" || b.action === "SET_INACTIVE") {
+      await prisma.voucherProfile.updateMany({
+        where: { id: { in: ids }, tenantId },
+        data: { isActive: b.action === "SET_ACTIVE" }
+      });
+      return { ok: true, affected: ids.length };
+    }
+    if (b.action === "DELETE") {
+      const cnt = await prisma.voucher.count({ where: { profileId: { in: ids } } });
+      if (cnt > 0) return reply.code(400).send({ error: "Sebagian profile masih memiliki voucher" });
+      await prisma.voucherProfile.deleteMany({ where: { id: { in: ids }, tenantId } });
+      return { ok: true, affected: ids.length };
+    }
+    return reply.code(400).send({ error: "Aksi bulk tidak valid" });
+  });
+
   app.post("/api/voucher-profiles", { preHandler: [requirePermission("voucher.create")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = voucherProfileSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Profile voucher tidak valid" });
@@ -161,21 +286,110 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
         error: `Grup RADIUS "${normalizedGroup}" sudah digunakan oleh profile voucher "${existing.name}".`
       });
     }
+
+    let computed: ReturnType<typeof resolveVoucherCompute>;
+    try {
+      computed = resolveVoucherCompute(d);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : "Durasi tidak valid" });
+    }
+
     const created = await prisma.voucherProfile.create({
       data: {
         ...d,
+        tenantId,
         name: cleanName,
-        radiusGroup: normalizedGroup
+        radiusGroup: normalizedGroup,
+        addressList: d.addressList?.trim() || null,
+        rateLimit: d.rateLimit.trim(),
+        quotaMb: computed.quotaMb,
+        durationMin: computed.durationMin,
+        activeDays: computed.activeDays,
+        hpp: computed.hpp
       }
     });
     await syncVoucherProfileToRadius({
       radiusGroup: created.radiusGroup,
       rateLimit: created.rateLimit,
+      addressList: created.addressList,
       sharedUsers: created.sharedUsers,
       quotaMb: created.quotaMb,
       durationMin: created.durationMin
     });
     return reply.code(201).send(created);
+  });
+
+  app.put("/api/voucher-profiles/:id", { preHandler: [requirePermission("voucher.update")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = voucherProfileSchema.partial().safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Profile voucher tidak valid" });
+    }
+    const current = await prisma.voucherProfile.findUnique({ where: { id } });
+    if (!current) return reply.code(404).send({ error: "Profile voucher tidak ditemukan" });
+
+    const d = parsed.data;
+    const merged = {
+      quotaUnit: d.quotaUnit ?? current.quotaUnit,
+      quotaValue: d.quotaValue ?? current.quotaValue,
+      durationUnit: d.durationUnit ?? current.durationUnit,
+      durationValue: d.durationValue ?? current.durationValue,
+      activeUnit: d.activeUnit ?? current.activeUnit,
+      activeValue: d.activeValue ?? current.activeValue,
+      price: d.price ?? current.price,
+      commission: d.commission ?? current.commission
+    };
+
+    let computed: ReturnType<typeof resolveVoucherCompute>;
+    try {
+      computed = resolveVoucherCompute(merged);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : "Durasi tidak valid" });
+    }
+
+    let nextGroup = current.radiusGroup;
+    if (d.radiusGroup !== undefined) {
+      nextGroup = d.radiusGroup
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "");
+      if (nextGroup.length < 2) {
+        return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
+      }
+      const clash = await prisma.voucherProfile.findFirst({
+        where: { id: { not: id }, radiusGroup: { equals: nextGroup, mode: "insensitive" } }
+      });
+      if (clash) {
+        return reply.code(409).send({
+          error: `Grup RADIUS "${nextGroup}" sudah digunakan oleh profile voucher "${clash.name}".`
+        });
+      }
+    }
+
+    const updated = await prisma.voucherProfile.update({
+      where: { id },
+      data: {
+        ...d,
+        ...(d.name !== undefined ? { name: d.name.trim() } : {}),
+        radiusGroup: nextGroup,
+        ...(d.addressList !== undefined ? { addressList: d.addressList?.trim() || null } : {}),
+        ...(d.rateLimit !== undefined ? { rateLimit: d.rateLimit.trim() } : {}),
+        quotaMb: computed.quotaMb,
+        durationMin: computed.durationMin,
+        activeDays: computed.activeDays,
+        hpp: computed.hpp
+      }
+    });
+    await syncVoucherProfileToRadius({
+      radiusGroup: updated.radiusGroup,
+      rateLimit: updated.rateLimit,
+      addressList: updated.addressList,
+      sharedUsers: updated.sharedUsers,
+      quotaMb: updated.quotaMb,
+      durationMin: updated.durationMin
+    });
+    return updated;
   });
 
   app.delete("/api/voucher-profiles/:id", { preHandler: [requirePermission("voucher.delete")] }, async (request, reply) => {
@@ -186,10 +400,11 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  // === VOUCHER STOK, TERJUAL, GENERATOR & AKSI ===
+  // === VOUCHER STOK, TERJUAL, GENERATOR & AKSI (UNLIMITED) ===
   app.get("/api/vouchers", { preHandler: [requirePermission("voucher.view")] }, async (request) => {
-    const q = request.query as { status?: string; search?: string };
-    const where: Record<string, unknown> = {};
+    const tenantId = getEffectiveTenantId(request);
+    const q = request.query as { status?: string; search?: string; limit?: string };
+    const where: Record<string, unknown> = { tenantId };
     if (q.status === "SOLD") {
       where.status = { in: ["ACTIVE", "EXPIRED"] };
     } else if (q.status && q.status !== "ALL") {
@@ -202,21 +417,32 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
         { outletName: { contains: q.search, mode: "insensitive" } }
       ];
     }
+    const maxRows = Math.min(50000, Math.max(100, Number(q.limit) || 5000));
     return prisma.voucher.findMany({
       where,
       include: { profile: true, nas: true, mitra: true, batch: true },
       orderBy: { createdAt: "desc" },
-      take: 300
+      take: maxRows
     });
   });
 
   app.post("/api/vouchers/generate", { preHandler: [requirePermission("voucher.create")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = generateVoucherBatchSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Parameter batch tidak valid" });
     }
     const d = parsed.data;
-    const profile = await prisma.voucherProfile.findUnique({ where: { id: d.profileId } });
+    const [tenant, currentVouchers, profile] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: tenantId } }),
+      prisma.voucher.count({ where: { tenantId } }),
+      prisma.voucherProfile.findUnique({ where: { id: d.profileId } })
+    ]);
+    if (tenant && tenant.maxVouchers > 0 && currentVouchers + d.quantity > tenant.maxVouchers) {
+      return reply.code(403).send({
+        error: `Kuota voucher site (${tenant.maxVouchers}) tidak mencukupi. Tersisa ${Math.max(0, tenant.maxVouchers - currentVouchers)}.`
+      });
+    }
     if (!profile) return reply.code(404).send({ error: "Profile voucher tidak ditemukan" });
 
     const totalHpp = profile.hpp * d.quantity;
@@ -260,6 +486,7 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
 
       const batch = await tx.voucherBatch.create({
         data: {
+          tenantId,
           batchCode,
           profileId: profile.id,
           mitraId: d.mitraId || null,
@@ -274,6 +501,7 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
 
       await tx.voucher.createMany({
         data: generatedList.map((v) => ({
+          tenantId,
           code: v.code,
           username: v.username,
           password: v.password,
@@ -297,6 +525,7 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     await syncVoucherProfileToRadius({
       radiusGroup: profile.radiusGroup,
       rateLimit: profile.rateLimit,
+      addressList: profile.addressList,
       sharedUsers: profile.sharedUsers,
       quotaMb: profile.quotaMb,
       durationMin: profile.durationMin
@@ -474,13 +703,16 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
 
   // === TRANSAKSI KAS & LAPORAN KEUANGAN / BHP-USO ===
   app.get("/api/transactions", { preHandler: [requirePermission("billing.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const q = (request.query || {}) as { type?: string; source?: string };
     const [kasRows, paymentRows] = await Promise.all([
       prisma.operatingTransaction.findMany({
+        where: { tenantId },
         orderBy: { trxDate: "desc" },
         take: 300
       }),
       prisma.payment.findMany({
+        where: { invoice: { subscription: { tenantId } } },
         include: {
           invoice: {
             include: {
@@ -538,10 +770,12 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/transactions", { preHandler: [requirePermission("billing.pay")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = operatingTransactionSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Data transaksi kas tidak valid" });
     const created = await prisma.operatingTransaction.create({
       data: {
+        tenantId,
         trxDate: parsed.data.trxDate ? new Date(parsed.data.trxDate) : new Date(),
         category: parsed.data.category,
         type: parsed.data.type,
@@ -560,18 +794,31 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get("/api/finance/summary", { preHandler: [requirePermission("billing.report")] }, async () => {
+  app.get("/api/finance/summary", { preHandler: [requirePermission("billing.report")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const [paidInvoices, soldVouchers, kasIncome, kasExpense, unpaidInvoices] = await Promise.all([
-      prisma.payment.aggregate({ _sum: { amount: true, feeAmount: true }, where: { paidAt: { gte: startOfMonth } } }),
+      prisma.payment.aggregate({
+        _sum: { amount: true, feeAmount: true },
+        where: { paidAt: { gte: startOfMonth }, invoice: { subscription: { tenantId } } }
+      }),
       prisma.voucher.findMany({
-        where: { status: { in: ["ACTIVE", "EXPIRED"] } },
+        where: { tenantId, status: { in: ["ACTIVE", "EXPIRED"] } },
         include: { profile: { select: { price: true, hpp: true } } }
       }),
-      prisma.operatingTransaction.aggregate({ _sum: { total: true }, where: { type: "INCOME", trxDate: { gte: startOfMonth } } }),
-      prisma.operatingTransaction.aggregate({ _sum: { total: true }, where: { type: "EXPENSE", trxDate: { gte: startOfMonth } } }),
-      prisma.invoice.findMany({ where: { status: { in: ["UNPAID", "SUSPENDED"] } }, select: { dueDate: true, totalAmount: true } })
+      prisma.operatingTransaction.aggregate({
+        _sum: { total: true },
+        where: { tenantId, type: "INCOME", trxDate: { gte: startOfMonth } }
+      }),
+      prisma.operatingTransaction.aggregate({
+        _sum: { total: true },
+        where: { tenantId, type: "EXPENSE", trxDate: { gte: startOfMonth } }
+      }),
+      prisma.invoice.findMany({
+        where: { subscription: { tenantId }, status: { in: ["UNPAID", "SUSPENDED"] } },
+        select: { dueDate: true, totalAmount: true }
+      })
     ]);
 
     const pppoeRevenue = paidInvoices._sum.amount || 0;

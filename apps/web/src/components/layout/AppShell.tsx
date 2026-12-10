@@ -7,6 +7,7 @@ import {
   Activity,
   ArrowLeftRight,
   BarChart3,
+  Building2,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -43,6 +44,7 @@ import { BrandMark, usePublicBranding } from "@/components/BrandMark";
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Activity,
   LayoutDashboard,
+  Building2,
   Router,
   Users,
   Ticket,
@@ -71,6 +73,13 @@ interface HealthState {
   services: { billingDb: boolean; radiusDb: boolean; redis: boolean };
 }
 
+interface SwitchableTenant {
+  id: string;
+  code: string;
+  name: string;
+  planName: string;
+}
+
 export function AppShell({
   title,
   subtitle,
@@ -89,6 +98,9 @@ export function AppShell({
   const [dark, setDark] = useState(false);
   const [clock, setClock] = useState("");
   const [health, setHealth] = useState<HealthState | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [sites, setSites] = useState<SwitchableTenant[]>([]);
+  const [activeTenantId, setActiveTenantId] = useState("default");
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     voucher: pathname.startsWith("/voucher"),
     langganan: pathname.startsWith("/langganan"),
@@ -120,15 +132,41 @@ export function AppShell({
 
   useEffect(() => {
     let active = true;
+    const savedTenant = typeof window !== "undefined" ? localStorage.getItem("br_active_tenant") : null;
+    if (savedTenant) setActiveTenantId(savedTenant);
+
     apiFetch<HealthState>("/api/health")
       .then((h) => {
         if (active) setHealth(h);
       })
       .catch(() => null);
+
+    apiFetch<{ user?: { isSuperAdmin?: boolean; tenantId?: string } }>("/api/auth/me")
+      .then((me) => {
+        if (!active || !me.user) return;
+        setIsSuperAdmin(Boolean(me.user.isSuperAdmin));
+        if (!savedTenant && me.user.tenantId) {
+          setActiveTenantId(me.user.tenantId);
+        }
+        return apiFetch<SwitchableTenant[]>("/api/tenants/switchable");
+      })
+      .then((list) => {
+        if (active && Array.isArray(list)) setSites(list);
+      })
+      .catch(() => null);
+
     return () => {
       active = false;
     };
   }, [pathname]);
+
+  const handleSwitchTenant = (nextId: string) => {
+    setActiveTenantId(nextId);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("br_active_tenant", nextId);
+      window.location.reload();
+    }
+  };
 
   const toggleTheme = () => {
     const next = !dark;
@@ -140,6 +178,7 @@ export function AppShell({
   const handleLogout = async () => {
     await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => null);
     localStorage.removeItem("br_token");
+    localStorage.removeItem("br_active_tenant");
     router.push("/login");
   };
 
@@ -167,7 +206,7 @@ export function AppShell({
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {SIDEBAR_MENU.map((item) => {
+        {SIDEBAR_MENU.filter((item) => item.id !== "tenants" || isSuperAdmin).map((item) => {
           const Icon = ICON_MAP[item.icon] || LayoutDashboard;
           if (item.children) {
             const isOpen = !!openGroups[item.id];
@@ -306,6 +345,28 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2">
+            {isSuperAdmin && sites.length > 0 ? (
+              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-950">
+                <Building2 className="h-3.5 w-3.5 text-teal-600" />
+                <select
+                  aria-label="Pilih Site / Akun RADIUS"
+                  value={activeTenantId}
+                  onChange={(e) => handleSwitchTenant(e.target.value)}
+                  className="bg-transparent font-semibold text-slate-700 focus:outline-none dark:text-slate-200"
+                >
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id} className="bg-white dark:bg-slate-900">
+                      Site: {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : sites[0] ? (
+              <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 md:flex">
+                <Building2 className="h-3.5 w-3.5 text-teal-600" />
+                <span>{sites[0].name}</span>
+              </div>
+            ) : null}
             <button
               onClick={toggleTheme}
               aria-label="Ubah tema"

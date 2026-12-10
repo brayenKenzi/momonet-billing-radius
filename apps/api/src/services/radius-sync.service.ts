@@ -50,10 +50,12 @@ export async function syncProfileToRadius(params: {
       [params.radiusGroup, String(params.sharedUsers)]
     );
 
-    await client.query(
-      "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Rate-Limit', ':=', $2)",
-      [params.radiusGroup, params.rateLimit]
-    );
+    if (params.rateLimit && params.rateLimit.trim().length > 0) {
+      await client.query(
+        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Rate-Limit', ':=', $2)",
+        [params.radiusGroup, params.rateLimit.trim()]
+      );
+    }
 
     const effectivePool =
       params.framedPool && params.framedPool.trim().length > 0

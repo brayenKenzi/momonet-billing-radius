@@ -2,7 +2,7 @@ import { FastifyInstance } from "fastify";
 import { changePasswordSchema, loginSchema, nasDeviceSchema, serviceProfileSchema, createSubscriptionSchema, billingSettingSchema } from "@momonet/shared";
 import { prisma, getRadiusPool, getRedis } from "../lib/db";
 import { decryptSecret, encryptSecret, hashPassword, hashToken, signJwt, verifyPassword } from "../lib/crypto";
-import { requireAuth, requirePermission } from "../lib/auth";
+import { getEffectiveTenantId, requireAuth, requirePermission } from "../lib/auth";
 import { createRateLimiter } from "../lib/rate-limit";
 import {
   closeStaleSession,
@@ -114,6 +114,19 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: "Username atau password salah" });
     }
 
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: user.tenantId || "default" }
+    });
+    if (tenant && !tenant.isActive) {
+      return reply.code(403).send({ error: `Akun Site "${tenant.name}" sedang dinonaktifkan` });
+    }
+    if (tenant?.expiredAt && tenant.expiredAt < new Date()) {
+      return reply.code(403).send({ error: `Masa aktif Site "${tenant.name}" telah berakhir` });
+    }
+
+    const isSuperAdmin =
+      user.role.permissions.includes("*") && (!user.tenantId || user.tenantId === "default");
+
     const token = signJwt({ sub: user.id, username: user.username, role: user.role.name });
     const expiresAt = new Date(Date.now() + 7 * 86400 * 1000);
     await prisma.userSession.create({
@@ -153,6 +166,10 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       token,
       user: {
         id: user.id,
+        tenantId: user.tenantId || "default",
+        tenantCode: tenant?.code || "utama",
+        tenantName: tenant?.name || "Site Utama",
+        isSuperAdmin,
         fullName: user.fullName,
         username: user.username,
         role: user.role.name,
@@ -192,6 +209,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
   // Dashboard (/home)
   app.get("/api/dashboard", { preHandler: [requireAuth] }, async (request) => {
     const q = (request.query || {}) as { year?: string; month?: string };
+    const tenantId = getEffectiveTenantId(request);
     const now = new Date();
     const selectedYear = Math.min(2100, Math.max(2020, Number(q.year) || now.getFullYear()));
     const selectedMonth = Math.min(12, Math.max(1, Number(q.month) || now.getMonth() + 1));
@@ -220,40 +238,40 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     ] = await Promise.all([
       prisma.payment.aggregate({
         _sum: { amount: true },
-        where: { paidAt: { gte: startOfDay } }
+        where: { paidAt: { gte: startOfDay }, invoice: { subscription: { tenantId } } }
       }),
       prisma.payment.findMany({
         select: { amount: true, paidAt: true },
-        where: { paidAt: { gte: startOfMonth, lt: endOfMonth } }
+        where: { paidAt: { gte: startOfMonth, lt: endOfMonth }, invoice: { subscription: { tenantId } } }
       }),
       prisma.operatingTransaction.aggregate({
         _sum: { total: true },
-        where: { type: "EXPENSE", trxDate: { gte: startOfDay } }
+        where: { tenantId, type: "EXPENSE", trxDate: { gte: startOfDay } }
       }),
       prisma.operatingTransaction.findMany({
         select: { total: true, trxDate: true },
-        where: { type: "INCOME", trxDate: { gte: startOfMonth, lt: endOfMonth } }
+        where: { tenantId, type: "INCOME", trxDate: { gte: startOfMonth, lt: endOfMonth } }
       }),
       prisma.operatingTransaction.findMany({
         select: { total: true, trxDate: true },
-        where: { type: "EXPENSE", trxDate: { gte: startOfMonth, lt: endOfMonth } }
+        where: { tenantId, type: "EXPENSE", trxDate: { gte: startOfMonth, lt: endOfMonth } }
       }),
-      prisma.subscription.count({ where: { status: "ISOLATED" } }),
-      prisma.subscription.count({ where: { status: "ACTIVE" } }),
-      prisma.subscription.count(),
-      prisma.voucher.count(),
-      prisma.nasDevice.count({ where: { isActive: true } }),
+      prisma.subscription.count({ where: { tenantId, status: "ISOLATED" } }),
+      prisma.subscription.count({ where: { tenantId, status: "ACTIVE" } }),
+      prisma.subscription.count({ where: { tenantId } }),
+      prisma.voucher.count({ where: { tenantId } }),
+      prisma.nasDevice.count({ where: { tenantId, isActive: true } }),
       prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 8 }),
-      listOnlineSessions(500).catch(() => []),
+      listOnlineSessions(10000).catch(() => []),
       prisma.voucher.findMany({
-        where: { status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfDay } },
+        where: { tenantId, status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfDay } },
         include: { profile: { select: { price: true } } }
       }),
       prisma.voucher.findMany({
-        where: { status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfMonth, lt: endOfMonth } },
+        where: { tenantId, status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfMonth, lt: endOfMonth } },
         include: { profile: { select: { price: true } } }
       }),
-      prisma.voucher.findMany({ select: { username: true } })
+      prisma.voucher.findMany({ where: { tenantId }, select: { username: true } })
     ]);
 
     const voucherSet = new Set(allVoucherUsernames.map((v) => v.username));
@@ -321,10 +339,11 @@ export async function registerCoreRoutes(app: FastifyInstance) {
   });
 
   // Router / NAS MikroTik (/routers)
-  app.get("/api/routers", { preHandler: [requirePermission("router.view")] }, async () => {
+  app.get("/api/routers", { preHandler: [requirePermission("router.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const [rows, sessions] = await Promise.all([
-      prisma.nasDevice.findMany({ orderBy: { createdAt: "desc" } }),
-      listOnlineSessions(500).catch(() => [])
+      prisma.nasDevice.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }),
+      listOnlineSessions(10000).catch(() => [])
     ]);
     const onlineByNasIp = new Map<string, number>();
     for (const s of sessions as Array<{ nas_ip?: string }>) {
@@ -346,22 +365,33 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
   app.get("/api/routers/ip-plan", { preHandler: [requirePermission("router.view")] }, async (request) => {
     const q = (request.query || {}) as { cidr?: string };
-    return computeRouterIpPlan(q.cidr || "10.200.192.1/20");
+    return computeRouterIpPlan(q.cidr || "10.200.0.1/20");
   });
 
   app.get("/api/routers/next-cidr", { preHandler: [requirePermission("router.view")] }, async (request) => {
-    const q = (request.query || {}) as { prefix?: string };
-    const prefix = Number(q.prefix || 20);
+    const q = (request.query || {}) as { prefix?: string; exclude?: string };
+    const parsedPrefix = Number(q.prefix || 20);
+    const prefix = Number.isInteger(parsedPrefix) && parsedPrefix >= 16 && parsedPrefix <= 28 ? parsedPrefix : 20;
     const existing = await prisma.nasDevice.findMany({ select: { activeCidr: true } });
-    const cidr = allocateNextActiveCidr(
-      existing.map((r) => r.activeCidr),
-      Number.isInteger(prefix) ? prefix : 20
-    );
+    const dbCidrs = existing.map((r) => r.activeCidr).filter(Boolean);
+    const excludeCidrs = (q.exclude || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(s));
+
+    let cidr: string;
+    try {
+      cidr = allocateNextActiveCidr([...dbCidrs, ...excludeCidrs], prefix);
+    } catch {
+      cidr = allocateNextActiveCidr(dbCidrs, prefix);
+    }
     return { cidr, ipPlan: computeRouterIpPlan(cidr) };
   });
 
-  app.get("/api/routers/remote-ont-routes", { preHandler: [requirePermission("router.script")] }, async () => {
+  app.get("/api/routers/remote-ont-routes", { preHandler: [requirePermission("router.script")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const routers = await prisma.nasDevice.findMany({
+      where: { tenantId },
       orderBy: { name: "asc" },
       select: { name: true, ipAddress: true, activeCidr: true, isActive: true }
     });
@@ -392,6 +422,16 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data router tidak valid" });
     }
     const d = parsed.data;
+    const tenantId = getEffectiveTenantId(request);
+    const [tenant, tenantRouterCount] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: tenantId } }),
+      prisma.nasDevice.count({ where: { tenantId } })
+    ]);
+    if (tenant && tenant.maxRouters > 0 && tenantRouterCount >= tenant.maxRouters) {
+      return reply.code(403).send({
+        error: `Batas kuota router site (${tenant.maxRouters} NAS) telah tercapai. Hubungi Super Admin untuk upgrade ke Unlimited.`
+      });
+    }
     const isExternal = isExternalVpnConnection(d.connectionType);
     const existingRows = await prisma.nasDevice.findMany({
       select: { id: true, name: true, ipAddress: true, activeCidr: true }
@@ -429,6 +469,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
     const created = await prisma.nasDevice.create({
       data: {
+        tenantId,
         name: d.name,
         connectionType: d.connectionType,
         ipAddress: resolvedIp,
@@ -647,11 +688,37 @@ export async function registerCoreRoutes(app: FastifyInstance) {
   });
 
   // Service Profiles (/profile/langganan)
-  app.get("/api/profiles", { preHandler: [requirePermission("langganan.view")] }, async () => {
+  app.get("/api/profiles", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.serviceProfile.findMany({
+      where: { tenantId },
       include: { _count: { select: { subscriptions: true } } },
       orderBy: { price: "asc" }
     });
+  });
+
+  app.post("/api/profiles/bulk", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
+    const b = (request.body || {}) as { ids?: string[]; action?: string };
+    const ids = Array.isArray(b.ids) ? Array.from(new Set(b.ids.filter(Boolean))) : [];
+    if (ids.length === 0) return reply.code(400).send({ error: "Pilih minimal 1 profile" });
+
+    if (b.action === "SET_ACTIVE" || b.action === "SET_INACTIVE") {
+      await prisma.serviceProfile.updateMany({
+        where: { id: { in: ids }, tenantId },
+        data: { isActive: b.action === "SET_ACTIVE" }
+      });
+      return { ok: true, affected: ids.length };
+    }
+    if (b.action === "DELETE") {
+      const used = await prisma.subscription.count({ where: { profileId: { in: ids } } });
+      if (used > 0) {
+        return reply.code(400).send({ error: "Sebagian profile masih dipakai oleh pelanggan" });
+      }
+      await prisma.serviceProfile.deleteMany({ where: { id: { in: ids }, tenantId } });
+      return { ok: true, affected: ids.length };
+    }
+    return reply.code(400).send({ error: "Aksi bulk tidak valid" });
   });
 
   app.post("/api/profiles", { preHandler: [requirePermission("langganan.create")] }, async (request, reply) => {
@@ -660,6 +727,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data profile tidak valid" });
     }
     const d = parsed.data;
+    const tenantId = getEffectiveTenantId(request);
     const cleanName = d.name.trim();
     const rawGroup = d.radiusGroup.trim() || cleanName;
     const normalizedGroup = rawGroup
@@ -679,12 +747,16 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       });
     }
 
+    const computedHpp = Math.max(0, d.price - d.commission);
     const profile = await prisma.serviceProfile.create({
       data: {
         ...d,
+        tenantId,
         name: cleanName,
         radiusGroup: normalizedGroup,
-        framedPool: d.framedPool?.trim() || null
+        rateLimit: d.rateLimit.trim(),
+        framedPool: d.framedPool?.trim() || null,
+        hpp: computedHpp
       }
     });
     await syncProfileToRadius({
@@ -702,6 +774,9 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data profile tidak valid" });
     }
+    const current = await prisma.serviceProfile.findUnique({ where: { id } });
+    if (!current) return reply.code(404).send({ error: "Profile tidak ditemukan" });
+
     const patch = { ...parsed.data };
     if (patch.name !== undefined) {
       patch.name = patch.name.trim();
@@ -731,6 +806,13 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     if (patch.framedPool !== undefined) {
       patch.framedPool = patch.framedPool?.trim() || null;
     }
+    if (patch.rateLimit !== undefined) {
+      patch.rateLimit = patch.rateLimit.trim();
+    }
+    const nextPrice = patch.price ?? current.price;
+    const nextCommission = patch.commission ?? current.commission;
+    patch.hpp = Math.max(0, nextPrice - nextCommission);
+
     const updated = await prisma.serviceProfile.update({ where: { id }, data: patch });
     await syncProfileToRadius({
       radiusGroup: updated.radiusGroup,
@@ -752,23 +834,26 @@ export async function registerCoreRoutes(app: FastifyInstance) {
   });
 
   // Subscriptions (/langganan)
-  app.get("/api/subscriptions/summary", { preHandler: [requirePermission("langganan.view")] }, async () => {
+  app.get("/api/subscriptions/summary", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const [total, psbThisMonth, inactive, isolated, onlineSessions] = await Promise.all([
-      prisma.subscription.count(),
-      prisma.subscription.count({ where: { installDate: { gte: startOfMonth } } }),
-      prisma.subscription.count({ where: { status: { in: ["SUSPENDED", "TERMINATED"] } } }),
-      prisma.subscription.count({ where: { status: "ISOLATED" } }),
-      listOnlineSessions(500).catch(() => [])
+      prisma.subscription.count({ where: { tenantId } }),
+      prisma.subscription.count({ where: { tenantId, installDate: { gte: startOfMonth } } }),
+      prisma.subscription.count({ where: { tenantId, status: { in: ["SUSPENDED", "TERMINATED"] } } }),
+      prisma.subscription.count({ where: { tenantId, status: "ISOLATED" } }),
+      listOnlineSessions(10000).catch(() => [])
     ]);
     return { total, psbThisMonth, inactive, isolated, online: onlineSessions.length };
   });
 
   app.get("/api/subscriptions/export-secret", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const q = (request.query || {}) as { nasId?: string };
     const rows = await prisma.subscription.findMany({
       where: {
+        tenantId,
         status: { not: "TERMINATED" },
         ...(q.nasId && q.nasId !== "ALL" ? { nasId: q.nasId } : {})
       },
@@ -801,7 +886,8 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       regionId?: string;
       mitraId?: string;
     };
-    const where: Record<string, unknown> = {};
+    const tenantId = getEffectiveTenantId(request);
+    const where: Record<string, unknown> = { tenantId };
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
@@ -878,7 +964,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         include: { customer: true, nas: true, profile: true, region: true, mitra: true },
         orderBy: { serviceNumber: "desc" }
       }),
-      listOnlineSessions(500).catch(() => [])
+      listOnlineSessions(10000).catch(() => [])
     ]);
 
     const onlineMap = new Map(onlineSessions.map((s) => [s.username, s]));
@@ -889,8 +975,8 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         passwordEnc: undefined,
         passwordMasked: "•••••••••••",
         isOnline: Boolean(sess),
-        activeIp: sess?.framedipaddress || r.staticIp || null,
-        activeMac: sess?.callingstationid || r.macAddress || null
+        activeIp: sess?.framed_ip || r.staticIp || null,
+        activeMac: sess?.mac_address || r.macAddress || null
       };
     });
   });
@@ -1076,11 +1162,19 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || "Data langganan tidak valid" });
     }
     const d = parsed.data;
-    const [profile, nas, billingSetting] = await Promise.all([
+    const tenantId = getEffectiveTenantId(request);
+    const [tenant, tenantSubCount, profile, nas, billingSetting] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: tenantId } }),
+      prisma.subscription.count({ where: { tenantId } }),
       prisma.serviceProfile.findUnique({ where: { id: d.profileId } }),
       prisma.nasDevice.findUnique({ where: { id: d.nasId } }),
       prisma.billingSetting.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } })
     ]);
+    if (tenant && tenant.maxCustomers > 0 && tenantSubCount >= tenant.maxCustomers) {
+      return reply.code(403).send({
+        error: `Batas kuota pelanggan site (${tenant.maxCustomers} pelanggan) telah tercapai. Hubungi Super Admin.`
+      });
+    }
     if (!profile || !nas) {
       return reply.code(400).send({ error: "Profile atau Router NAS tidak ditemukan" });
     }
@@ -1102,6 +1196,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     const created = await prisma.$transaction(async (tx) => {
       const customer = await tx.customer.create({
         data: {
+          tenantId,
           customerCode,
           name: d.customerName,
           phone: d.phone,
@@ -1112,6 +1207,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
       const sub = await tx.subscription.create({
         data: {
+          tenantId,
           serviceNumber,
           customerId: customer.id,
           nasId: nas.id,
@@ -1424,8 +1520,10 @@ export async function registerCoreRoutes(app: FastifyInstance) {
   });
 
   // Regions
-  app.get("/api/regions", { preHandler: [requireAuth] }, async () => {
+  app.get("/api/regions", { preHandler: [requireAuth] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.region.findMany({
+      where: { tenantId },
       include: {
         _count: {
           select: { subscriptions: true, odps: true, odcs: true }
@@ -1436,24 +1534,26 @@ export async function registerCoreRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/regions", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const body = (request.body || {}) as { name?: string; description?: string | null };
     const cleanName = body.name?.trim() || "";
     if (!cleanName) {
       return reply.code(400).send({ error: "Nama wilayah wajib diisi" });
     }
     const existing = await prisma.region.findFirst({
-      where: { name: { equals: cleanName, mode: "insensitive" } }
+      where: { tenantId, name: { equals: cleanName, mode: "insensitive" } }
     });
     if (existing) {
       return reply.code(409).send({ error: `Wilayah "${existing.name}" sudah terdaftar` });
     }
     const created = await prisma.region.create({
-      data: { name: cleanName, description: body.description?.trim() || null }
+      data: { tenantId, name: cleanName, description: body.description?.trim() || null }
     });
     return reply.code(201).send(created);
   });
 
   app.put("/api/regions/:id", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
     const body = (request.body || {}) as { name?: string; description?: string | null };
     const cleanName = body.name?.trim() || "";
@@ -1463,6 +1563,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     const clash = await prisma.region.findFirst({
       where: {
         id: { not: id },
+        tenantId,
         name: { equals: cleanName, mode: "insensitive" }
       }
     });
