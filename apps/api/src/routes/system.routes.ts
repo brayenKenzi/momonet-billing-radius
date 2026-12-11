@@ -4,6 +4,7 @@ import { ALL_PERMISSIONS, waConfigSchema, waSendSchema } from "@momonet/shared";
 import { prisma } from "../lib/db";
 import { encryptSecret, hashPassword } from "../lib/crypto";
 import { getEffectiveTenantId, requireAuth, requirePermission, requireSuperAdmin } from "../lib/auth";
+import { syncRadiusRealms } from "../services/radius-sync.service";
 import { createRateLimiter } from "../lib/rate-limit";
 import { createAndEnqueueWaLog } from "../services/fonnte.service";
 import {
@@ -488,12 +489,16 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       "hotspotName",
       "hotspotDnsName",
       "genieacsNbiUrl",
-      "adminWhitelistIp"
+      "adminWhitelistIp",
+      "radiusRealms"
     ];
     for (const f of stringFields) {
       if (typeof body[f] === "string") {
         updateData[f] = body[f];
       }
+    }
+    if (typeof body.radiusStripRealm === "boolean") {
+      updateData.radiusStripRealm = body.radiusStripRealm;
     }
     if (body.companyLogoUrl === null || body.companyLogoUrl === "") {
       updateData.companyLogoUrl = null;
@@ -525,11 +530,14 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       updateData.fonnteTokenEnc = encryptSecret(body.fonnteToken.trim());
     }
 
-    await prisma.systemSetting.upsert({
+    const saved = await prisma.systemSetting.upsert({
       where: { id: "default" },
       update: updateData,
       create: { id: "default", ...updateData }
     });
+    if (body.radiusRealms !== undefined || body.radiusStripRealm !== undefined) {
+      await syncRadiusRealms(saved.radiusRealms, saved.radiusStripRealm).catch(() => null);
+    }
     return { ok: true };
   });
 

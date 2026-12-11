@@ -20,8 +20,13 @@ export function canMitraAfford(
   return balance + debtLimit >= totalCost;
 }
 
+export function getVoucherRadiusGroupKey(profileId: string): string {
+  return `VC_${profileId}`;
+}
+
 export async function syncVoucherProfileToRadius(params: {
-  radiusGroup: string;
+  groupKey: string;
+  mikrotikGroup?: string | null;
   rateLimit: string;
   addressList?: string | null;
   sharedUsers: number;
@@ -32,41 +37,47 @@ export async function syncVoucherProfileToRadius(params: {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("DELETE FROM radgroupcheck WHERE groupname = $1", [params.radiusGroup]);
-    await client.query("DELETE FROM radgroupreply WHERE groupname = $1", [params.radiusGroup]);
+    await client.query("DELETE FROM radgroupcheck WHERE groupname = $1", [params.groupKey]);
+    await client.query("DELETE FROM radgroupreply WHERE groupname = $1", [params.groupKey]);
 
     await client.query(
       "INSERT INTO radgroupcheck (groupname, attribute, op, value) VALUES ($1, 'Simultaneous-Use', ':=', $2)",
-      [params.radiusGroup, String(params.sharedUsers)]
+      [params.groupKey, String(params.sharedUsers)]
     );
+    if (params.mikrotikGroup && params.mikrotikGroup.trim().length > 0) {
+      await client.query(
+        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Group', ':=', $2)",
+        [params.groupKey, params.mikrotikGroup.trim()]
+      );
+    }
     if (params.rateLimit && params.rateLimit.trim().length > 0) {
       await client.query(
         "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Rate-Limit', ':=', $2)",
-        [params.radiusGroup, params.rateLimit.trim()]
+        [params.groupKey, params.rateLimit.trim()]
       );
     }
     if (params.addressList && params.addressList.trim().length > 0) {
       await client.query(
         "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Address-List', ':=', $2)",
-        [params.radiusGroup, params.addressList.trim()]
+        [params.groupKey, params.addressList.trim()]
       );
     }
     if (params.durationMin && params.durationMin > 0) {
       await client.query(
         "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Session-Timeout', ':=', $2)",
-        [params.radiusGroup, String(params.durationMin * 60)]
+        [params.groupKey, String(params.durationMin * 60)]
       );
     }
     if (params.quotaMb && params.quotaMb > 0) {
       const bytes = BigInt(params.quotaMb) * BigInt(1024 * 1024);
       await client.query(
         "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Total-Limit', ':=', $2)",
-        [params.radiusGroup, bytes.toString()]
+        [params.groupKey, bytes.toString()]
       );
     }
     await client.query(
       "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Acct-Interim-Interval', ':=', '300')",
-      [params.radiusGroup]
+      [params.groupKey]
     );
     await client.query("COMMIT");
   } catch (err) {
@@ -137,6 +148,18 @@ export async function removeVoucherFromRadius(username: string): Promise<void> {
   await pool.query("DELETE FROM radcheck WHERE username = $1", [username]);
   await pool.query("DELETE FROM radreply WHERE username = $1", [username]);
   await pool.query("DELETE FROM radusergroup WHERE username = $1", [username]);
+}
+
+export async function removeVouchersBatchFromRadius(usernames: string[]): Promise<void> {
+  if (usernames.length === 0) return;
+  const pool = getRadiusPool();
+  const chunkSize = 2000;
+  for (let i = 0; i < usernames.length; i += chunkSize) {
+    const chunk = usernames.slice(i, i + chunkSize);
+    await pool.query("DELETE FROM radcheck WHERE username = ANY($1::text[])", [chunk]);
+    await pool.query("DELETE FROM radreply WHERE username = ANY($1::text[])", [chunk]);
+    await pool.query("DELETE FROM radusergroup WHERE username = ANY($1::text[])", [chunk]);
+  }
 }
 
 export function escapeHtml(input: string): string {

@@ -698,7 +698,39 @@ export default function DashboardPage() {
                 </Button>
               </Link>
             </div>
-            <div className="overflow-x-auto">
+            {/* Tampilan Mobile Responsive Cards */}
+            <div className="block divide-y divide-slate-200 dark:divide-slate-800 md:hidden">
+              {data.recentLogs.length === 0 ? (
+                <div className="px-4 py-8 text-center text-sm text-slate-500">
+                  Belum ada aktivitas tercatat.
+                </div>
+              ) : (
+                data.recentLogs.map((log) => {
+                  const tone = logTone(log.action);
+                  return (
+                    <div key={log.id} className="space-y-2 p-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          <span className={`inline-flex h-2 w-2 rounded-full ${tone.dot}`} />
+                          {log.actorName}
+                        </span>
+                        <StatusBadge tone={tone.badge}>{log.action}</StatusBadge>
+                      </div>
+                      <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 break-words">
+                        {log.detail}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="tabular-nums">{fmtDateTime(log.createdAt)}</span>
+                        <span className="tabular-nums font-mono">{log.ipAddress || "-"}</span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Tampilan Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                   <tr>

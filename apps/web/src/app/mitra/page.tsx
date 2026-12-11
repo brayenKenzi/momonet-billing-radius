@@ -367,7 +367,6 @@ export default function MitraPage() {
                         }
                       />
                     </th>
-                    <th className="px-3 py-3 font-semibold">Edit</th>
                     <th className="px-3 py-3 font-semibold">Status</th>
                     <th className="px-3 py-3 font-semibold">OTP</th>
                     <th className="px-3 py-3 font-semibold">Nama</th>
@@ -380,7 +379,9 @@ export default function MitraPage() {
                     <th className="px-3 py-3 font-semibold">Kode Unik</th>
                     <th className="px-3 py-3 font-semibold">Komisi</th>
                     <th className="px-3 py-3 font-semibold">Last Login</th>
-                    <th className="px-3 py-3 text-right font-semibold">Hapus</th>
+                    <th className="sticky right-0 z-10 bg-slate-50 px-3 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                      Aksi
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -396,11 +397,6 @@ export default function MitraPage() {
                             )
                           }
                         />
-                      </td>
-                      <td className="px-3 py-3">
-                        <Button size="sm" variant="secondary" onClick={() => openEdit(m)} title="Edit Mitra">
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
                       </td>
                       <td className="px-3 py-3">
                         <StatusBadge tone={m.isActive ? "emerald" : "rose"}>
@@ -453,10 +449,15 @@ export default function MitraPage() {
                         <div>{m.lastLoginAt ? fmtDateTime(m.lastLoginAt) : "Belum login"}</div>
                         {m.lastLoginIp ? <div className="font-mono">{m.lastLoginIp}</div> : null}
                       </td>
-                      <td className="px-3 py-3 text-right">
-                        <Button size="sm" variant="ghost" onClick={() => handleDelete(m)} title="Hapus">
-                          <Trash2 className="h-4 w-4 text-rose-500" />
-                        </Button>
+                      <td className="sticky right-0 bg-white px-3 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
+                        <div className="inline-flex items-center gap-1">
+                          <Button size="sm" variant="secondary" onClick={() => openEdit(m)} title="Edit Mitra">
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => handleDelete(m)} title="Hapus">
+                            <Trash2 className="h-4 w-4 text-rose-500" />
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}

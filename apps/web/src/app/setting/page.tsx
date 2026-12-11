@@ -36,6 +36,8 @@ interface SettingPayload {
   hotspotName: string;
   hotspotDnsName: string;
   genieacsNbiUrl: string;
+  radiusRealms: string;
+  radiusStripRealm: boolean;
   adminWhitelistIp: string | null;
 }
 
@@ -86,7 +88,11 @@ export default function SettingPage() {
         apiFetch<ApiKeyRow[]>("/api/api-keys").catch(() => []),
         apiFetch<RegionRow[]>("/api/regions").catch(() => [])
       ]);
-      setForm(s);
+      setForm({
+        ...s,
+        radiusRealms: s.radiusRealms ?? "momonet",
+        radiusStripRealm: s.radiusStripRealm ?? true
+      });
       setApiKeys(ks);
       setRegions(regs);
     } catch (err) {
@@ -362,6 +368,34 @@ export default function SettingPage() {
                     value={form.adminWhitelistIp || ""}
                     onChange={(e) => setForm({ ...form, adminWhitelistIp: e.target.value })}
                   />
+                  <div className="mt-4 space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        Konfigurasi Domain / Realm Autentikasi PPPoE &amp; Hotspot
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Aktifkan jika MikroTik menggunakan kolom Domain / Realm (contoh: user{" "}
+                        <code>AYEN@momonet</code> dicocokkan dengan akun <code>AYEN</code>). Matikan jika
+                        login wajib persis sama dengan username.
+                      </p>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                      <input
+                        type="checkbox"
+                        checked={form.radiusStripRealm ?? true}
+                        onChange={(e) => setForm({ ...form, radiusStripRealm: e.target.checked })}
+                        className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                      />
+                      <span>Aktifkan Normalisasi Suffix @domain (Strip Realm Fleksibel)</span>
+                    </label>
+                    <Input
+                      label="Daftar Domain / Realm Diizinkan (pisahkan koma)"
+                      placeholder="momonet, isp.net"
+                      value={form.radiusRealms || ""}
+                      onChange={(e) => setForm({ ...form, radiusRealms: e.target.value })}
+                      disabled={!form.radiusStripRealm}
+                    />
+                  </div>
                 </div>
               ) : null}
 

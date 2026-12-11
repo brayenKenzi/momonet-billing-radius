@@ -470,7 +470,9 @@ export default function RoutersPage() {
                     <th className="px-4 py-3 font-semibold">Script</th>
                     <th className="px-4 py-3 font-semibold">SNMP MikroTik</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 text-right font-semibold">Aksi</th>
+                    <th className="sticky right-0 z-10 bg-slate-50 px-4 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                      Aksi
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -544,7 +546,7 @@ export default function RoutersPage() {
                           </StatusBadge>
                         </button>
                       </td>
-                      <td className="px-4 py-3.5 text-right">
+                      <td className="sticky right-0 bg-white px-4 py-3.5 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                         <div className="inline-flex items-center gap-1">
                           <Button variant="secondary" size="sm" onClick={() => openEdit(r)} title="Edit">
                             <Pencil className="h-3.5 w-3.5" />
@@ -984,7 +986,7 @@ export default function RoutersPage() {
       <Modal open={ontRoutesOpen} title="Rute Remote ONT Lintas Site (Bebas Konflik IP)" onClose={() => setOntRoutesOpen(false)} wide>
         <div className="space-y-4">
           <p className="text-xs text-slate-600 dark:text-slate-300">
-            Setiap site/router dialokasikan segment IP Active dan IP Isolir yang berbeda agar ONT di seluruh lokasi bisa diremote langsung dari Core Router / NOC tanpa bentrok IP.
+            Setiap site/router dialokasikan segment IP Active dan IP Isolir yang berbeda agar ONT di seluruh lokasi bisa diremote langsung dari Core Router tanpa bentrok IP.
           </p>
           {ontSites.length > 0 ? (
             <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800">

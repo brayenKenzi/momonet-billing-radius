@@ -8,6 +8,14 @@ import { registerVoucherMitraRoutes } from "./routes/voucher-mitra.routes";
 import { registerPortalTicketFtthRoutes } from "./routes/portal-ticket-ftth.routes";
 import { registerNetworkAutomationRoutes } from "./routes/network-automation.routes";
 import { prisma } from "./lib/db";
+import { decryptSecret } from "./lib/crypto";
+import {
+  getServiceRadiusGroupKey,
+  syncProfileToRadius,
+  syncRadiusRealms,
+  syncSubscriptionToRadius
+} from "./services/radius-sync.service";
+import { getVoucherRadiusGroupKey, syncVoucherProfileToRadius } from "./services/voucher.service";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -115,6 +123,64 @@ async function bootstrap() {
       }
     })
     .catch(() => null);
+
+  // Sinkronkan tabel radius_realms & isolasi group SUB_<id> / VC_<id> saat startup
+  try {
+    const sys = await prisma.systemSetting.upsert({
+      where: { id: "default" },
+      update: {},
+      create: { id: "default" }
+    });
+    await syncRadiusRealms(sys.radiusRealms, sys.radiusStripRealm);
+
+    const [svcProfiles, vcProfiles, subs] = await Promise.all([
+      prisma.serviceProfile.findMany(),
+      prisma.voucherProfile.findMany(),
+      prisma.subscription.findMany({
+        where: { status: { in: ["ACTIVE", "ISOLATED"] } },
+        select: {
+          username: true,
+          passwordEnc: true,
+          profileId: true,
+          status: true,
+          staticIp: true,
+          addressList: true
+        }
+      })
+    ]);
+    for (const p of svcProfiles) {
+      await syncProfileToRadius({
+        groupKey: getServiceRadiusGroupKey(p.id),
+        mikrotikGroup: p.radiusGroup,
+        rateLimit: p.rateLimit,
+        framedPool: p.framedPool,
+        sharedUsers: p.sharedUsers
+      });
+    }
+    for (const vp of vcProfiles) {
+      await syncVoucherProfileToRadius({
+        groupKey: getVoucherRadiusGroupKey(vp.id),
+        mikrotikGroup: vp.radiusGroup,
+        rateLimit: vp.rateLimit,
+        addressList: vp.addressList,
+        sharedUsers: vp.sharedUsers,
+        quotaMb: vp.quotaMb,
+        durationMin: vp.durationMin
+      });
+    }
+    for (const s of subs) {
+      await syncSubscriptionToRadius({
+        username: s.username,
+        passwordPlain: decryptSecret(s.passwordEnc),
+        radiusGroup: getServiceRadiusGroupKey(s.profileId),
+        status: s.status,
+        staticIp: s.staticIp,
+        addressList: s.addressList
+      });
+    }
+  } catch (syncErr) {
+    app.log.warn({ err: syncErr }, "[API] Gagal sinkronisasi awal RADIUS realms/groups");
+  }
 
   const port = Number(process.env.API_PORT || 4101);
   await app.listen({ port, host: "0.0.0.0" });

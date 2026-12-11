@@ -32,8 +32,53 @@ export async function removeNasFromRadius(ipAddress: string): Promise<void> {
   await pool.query("DELETE FROM nas WHERE nasname = $1", [ipAddress]);
 }
 
+export function getServiceRadiusGroupKey(profileId: string): string {
+  return `SUB_${profileId}`;
+}
+
+export async function syncRadiusRealms(realmsCsv: string, enabled: boolean): Promise<void> {
+  const pool = getRadiusPool();
+  const realms = enabled
+    ? Array.from(
+        new Set(
+          realmsCsv
+            .split(",")
+            .map((r) => r.trim().toLowerCase().replace(/^@+/, ""))
+            .filter((r) => /^[a-z0-9._-]{1,64}$/.test(r))
+        )
+      )
+    : [];
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `CREATE TABLE IF NOT EXISTS radius_realms (
+        realm TEXT PRIMARY KEY,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE
+      )`
+    );
+    await client.query("DELETE FROM radius_realms");
+    if (realms.length > 0) {
+      await client.query(
+        `INSERT INTO radius_realms (realm, is_active)
+         SELECT r, TRUE FROM UNNEST($1::text[]) AS t(r)
+         ON CONFLICT (realm) DO UPDATE SET is_active = TRUE`,
+        [realms]
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export async function syncProfileToRadius(params: {
-  radiusGroup: string;
+  groupKey: string;
+  mikrotikGroup?: string | null;
   rateLimit: string;
   framedPool?: string | null;
   sharedUsers: number;
@@ -42,18 +87,25 @@ export async function syncProfileToRadius(params: {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("DELETE FROM radgroupcheck WHERE groupname = $1", [params.radiusGroup]);
-    await client.query("DELETE FROM radgroupreply WHERE groupname = $1", [params.radiusGroup]);
+    await client.query("DELETE FROM radgroupcheck WHERE groupname = $1", [params.groupKey]);
+    await client.query("DELETE FROM radgroupreply WHERE groupname = $1", [params.groupKey]);
 
     await client.query(
       "INSERT INTO radgroupcheck (groupname, attribute, op, value) VALUES ($1, 'Simultaneous-Use', ':=', $2)",
-      [params.radiusGroup, String(params.sharedUsers)]
+      [params.groupKey, String(params.sharedUsers)]
     );
+
+    if (params.mikrotikGroup && params.mikrotikGroup.trim().length > 0) {
+      await client.query(
+        "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Group', ':=', $2)",
+        [params.groupKey, params.mikrotikGroup.trim()]
+      );
+    }
 
     if (params.rateLimit && params.rateLimit.trim().length > 0) {
       await client.query(
         "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Mikrotik-Rate-Limit', ':=', $2)",
-        [params.radiusGroup, params.rateLimit.trim()]
+        [params.groupKey, params.rateLimit.trim()]
       );
     }
 
@@ -63,13 +115,13 @@ export async function syncProfileToRadius(params: {
         : "POOL_ACTIVE";
     await client.query(
       "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Framed-Pool', ':=', $2)",
-      [params.radiusGroup, effectivePool]
+      [params.groupKey, effectivePool]
     );
 
     // Interval accounting 5 menit agar radacct tidak membebani DB
     await client.query(
       "INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES ($1, 'Acct-Interim-Interval', ':=', '300')",
-      [params.radiusGroup]
+      [params.groupKey]
     );
 
     await client.query("COMMIT");

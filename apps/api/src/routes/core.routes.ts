@@ -7,6 +7,7 @@ import { createRateLimiter } from "../lib/rate-limit";
 import {
   closeStaleSession,
   getActiveSessionForUser,
+  getServiceRadiusGroupKey,
   listOfflineSessions,
   listOnlineSessions,
   removeNasFromRadius,
@@ -738,15 +739,6 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
     }
 
-    const existing = await prisma.serviceProfile.findFirst({
-      where: { radiusGroup: { equals: normalizedGroup, mode: "insensitive" } }
-    });
-    if (existing) {
-      return reply.code(409).send({
-        error: `Grup RADIUS "${normalizedGroup}" sudah digunakan oleh profile "${existing.name}". Silakan ubah Nama Grup RADIUS.`
-      });
-    }
-
     const computedHpp = Math.max(0, d.price - d.commission);
     const profile = await prisma.serviceProfile.create({
       data: {
@@ -760,7 +752,8 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       }
     });
     await syncProfileToRadius({
-      radiusGroup: profile.radiusGroup,
+      groupKey: getServiceRadiusGroupKey(profile.id),
+      mikrotikGroup: profile.radiusGroup,
       rateLimit: profile.rateLimit,
       framedPool: profile.framedPool,
       sharedUsers: profile.sharedUsers
@@ -790,17 +783,6 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       if (normalizedGroup.length < 2) {
         return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
       }
-      const clash = await prisma.serviceProfile.findFirst({
-        where: {
-          id: { not: id },
-          radiusGroup: { equals: normalizedGroup, mode: "insensitive" }
-        }
-      });
-      if (clash) {
-        return reply.code(409).send({
-          error: `Grup RADIUS "${normalizedGroup}" sudah digunakan oleh profile "${clash.name}".`
-        });
-      }
       patch.radiusGroup = normalizedGroup;
     }
     if (patch.framedPool !== undefined) {
@@ -815,7 +797,8 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
     const updated = await prisma.serviceProfile.update({ where: { id }, data: patch });
     await syncProfileToRadius({
-      radiusGroup: updated.radiusGroup,
+      groupKey: getServiceRadiusGroupKey(updated.id),
+      mikrotikGroup: updated.radiusGroup,
       rateLimit: updated.rateLimit,
       framedPool: updated.framedPool,
       sharedUsers: updated.sharedUsers
@@ -1062,7 +1045,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
           await syncSubscriptionToRadius({
             username: s.username,
             passwordPlain: decryptSecret(s.passwordEnc),
-            radiusGroup: s.profile.radiusGroup,
+            radiusGroup: getServiceRadiusGroupKey(s.profileId),
             status: "ACTIVE",
             staticIp: s.staticIp,
             addressList: s.addressList
@@ -1079,7 +1062,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
           await syncSubscriptionToRadius({
             username: s.username,
             passwordPlain: decryptSecret(s.passwordEnc),
-            radiusGroup: s.profile.radiusGroup,
+            radiusGroup: getServiceRadiusGroupKey(s.profileId),
             status: "SUSPENDED",
             staticIp: s.staticIp,
             addressList: s.addressList
@@ -1111,7 +1094,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
           await syncSubscriptionToRadius({
             username: s.username,
             passwordPlain: decryptSecret(s.passwordEnc),
-            radiusGroup: s.profile.radiusGroup,
+            radiusGroup: getServiceRadiusGroupKey(s.profileId),
             status: s.status,
             staticIp: s.staticIp,
             addressList: b.value || null
@@ -1272,7 +1255,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     await syncSubscriptionToRadius({
       username: created.sub.username,
       passwordPlain: d.password,
-      radiusGroup: profile.radiusGroup,
+      radiusGroup: getServiceRadiusGroupKey(profile.id),
       status: "ACTIVE",
       staticIp: d.staticIp,
       addressList: d.addressList
@@ -1496,7 +1479,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     await syncSubscriptionToRadius({
       username: updated.username,
       passwordPlain: b.password && b.password.trim() ? b.password.trim() : decryptSecret(updated.passwordEnc),
-      radiusGroup: updated.profile.radiusGroup,
+      radiusGroup: getServiceRadiusGroupKey(updated.profileId),
       status: updated.status,
       staticIp: updated.staticIp,
       addressList: updated.addressList

@@ -1311,7 +1311,9 @@ export default function LanggananPage() {
                           </button>
                         </th>
                       ))}
-                      <th className="px-3 py-3 text-right font-semibold">Aksi</th>
+                      <th className="sticky right-0 z-10 bg-slate-50 px-3 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                        Aksi
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1448,7 +1450,7 @@ export default function LanggananPage() {
                           <td className="px-3 py-3">
                             <StatusBadge tone={statusTone(s.status)}>{s.status}</StatusBadge>
                           </td>
-                          <td className="px-3 py-3 text-right">
+                          <td className="sticky right-0 bg-white px-3 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                             <div className="inline-flex justify-end gap-1">
                               <Button
                                 size="sm"

@@ -8,6 +8,7 @@ import { prisma } from "../lib/db";
 import { enqueueCoaDisconnect } from "../lib/queues";
 import {
   getActiveSessionForUser,
+  getServiceRadiusGroupKey,
   syncSubscriptionToRadius
 } from "./radius-sync.service";
 import { buildInvoiceVariables, queueTriggerNotification } from "./fonnte.service";
@@ -111,7 +112,7 @@ export async function isolateSubscription(
   await syncSubscriptionToRadius({
     username: sub.username,
     passwordPlain: decryptSecret(sub.passwordEnc),
-    radiusGroup: sub.profile.radiusGroup,
+    radiusGroup: getServiceRadiusGroupKey(sub.profileId),
     status: "ISOLATED",
     staticIp: sub.staticIp,
     addressList: sub.addressList
@@ -184,7 +185,7 @@ export async function unisolateSubscription(
   await syncSubscriptionToRadius({
     username: sub.username,
     passwordPlain: decryptSecret(sub.passwordEnc),
-    radiusGroup: sub.profile.radiusGroup,
+    radiusGroup: getServiceRadiusGroupKey(sub.profileId),
     status: "ACTIVE",
     staticIp: sub.staticIp,
     addressList: sub.addressList

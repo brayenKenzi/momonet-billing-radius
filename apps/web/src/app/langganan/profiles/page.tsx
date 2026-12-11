@@ -20,15 +20,24 @@ import { apiFetch, fmtRp, sanitizeHexColor } from "@/lib/api";
 
 const COLOR_PRESETS = [
   "#007BFF",
-  "#28A745",
-  "#20C997",
-  "#FD7E14",
-  "#DC3545",
-  "#6F42C1",
-  "#B8860B",
-  "#343A40",
-  "#6C757D"
+  "#10B981",
+  "#8B5CF6",
+  "#F59E0B",
+  "#EF4444",
+  "#EC4899",
+  "#06B6D4",
+  "#84CC16",
+  "#F97316",
+  "#6366F1",
+  "#14B8A6",
+  "#64748B"
 ];
+
+function pickNextDistinctColor(usedRows: Array<{ color?: string }>): string {
+  const used = new Set(usedRows.map((r) => (r.color || "").toUpperCase()));
+  const unused = COLOR_PRESETS.find((c) => !used.has(c));
+  return unused || COLOR_PRESETS[usedRows.length % COLOR_PRESETS.length];
+}
 
 interface ProfileRow {
   id: string;
@@ -99,11 +108,11 @@ export default function ProfilesPage() {
     setRadiusGroupManual(false);
     setForm({
       name: "",
-      color: "#007BFF",
+      color: pickNextDistinctColor(rows),
       serviceCategory: "PPP",
       tierType: "RUMAHAN",
       mediaType: "FIBER_OPTIC",
-      radiusGroup: "",
+      radiusGroup: rows[0]?.radiusGroup || "DEFAULT",
       rateLimit: "1500k/2M 0/0 0/0 0/0 8 0/0",
       sharedUsers: "1",
       activeDays: "30",
@@ -306,7 +315,9 @@ export default function ProfilesPage() {
                     <th className="px-3 py-3 font-semibold">Komisi</th>
                     <th className="px-3 py-3 font-semibold">Harga</th>
                     <th className="px-3 py-3 font-semibold">Pelanggan</th>
-                    <th className="px-3 py-3 text-right font-semibold">Aksi</th>
+                    <th className="sticky right-0 z-10 bg-slate-50 px-3 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                      Aksi
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -356,7 +367,7 @@ export default function ProfilesPage() {
                       <td className="tabular-nums px-3 py-3">
                         <StatusBadge tone="sky">{p._count?.subscriptions ?? 0}</StatusBadge>
                       </td>
-                      <td className="px-3 py-3 text-right">
+                      <td className="sticky right-0 bg-white px-3 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                         <div className="inline-flex gap-1">
                           <Button variant="secondary" size="sm" onClick={() => openEdit(p)} title="Edit">
                             <Pencil className="h-3.5 w-3.5" />
@@ -387,16 +398,9 @@ export default function ProfilesPage() {
               label="Nama Profile *"
               value={form.name}
               onChange={(e) => {
-                const nextName = e.target.value;
-                const autoGroup = nextName
-                  .trim()
-                  .toUpperCase()
-                  .replace(/[^A-Z0-9]+/g, "_")
-                  .replace(/^_+|_+$/g, "");
                 setForm({
                   ...form,
-                  name: nextName,
-                  radiusGroup: editId || radiusGroupManual ? form.radiusGroup : autoGroup
+                  name: e.target.value
                 });
               }}
               required

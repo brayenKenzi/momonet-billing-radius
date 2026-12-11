@@ -15,7 +15,9 @@ import {
   calculateBhpUso,
   canMitraAfford,
   generateSafeCode,
+  getVoucherRadiusGroupKey,
   removeVoucherFromRadius,
+  removeVouchersBatchFromRadius,
   renderVoucherRowHtml,
   setVoucherMacLockInRadius,
   syncVoucherProfileToRadius,
@@ -278,14 +280,6 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     if (normalizedGroup.length < 2) {
       return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
     }
-    const existing = await prisma.voucherProfile.findFirst({
-      where: { radiusGroup: { equals: normalizedGroup, mode: "insensitive" } }
-    });
-    if (existing) {
-      return reply.code(409).send({
-        error: `Grup RADIUS "${normalizedGroup}" sudah digunakan oleh profile voucher "${existing.name}".`
-      });
-    }
 
     let computed: ReturnType<typeof resolveVoucherCompute>;
     try {
@@ -309,7 +303,8 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
       }
     });
     await syncVoucherProfileToRadius({
-      radiusGroup: created.radiusGroup,
+      groupKey: getVoucherRadiusGroupKey(created.id),
+      mikrotikGroup: created.radiusGroup,
       rateLimit: created.rateLimit,
       addressList: created.addressList,
       sharedUsers: created.sharedUsers,
@@ -357,14 +352,6 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
       if (nextGroup.length < 2) {
         return reply.code(400).send({ error: "Nama Grup RADIUS minimal 2 karakter alfanumerik" });
       }
-      const clash = await prisma.voucherProfile.findFirst({
-        where: { id: { not: id }, radiusGroup: { equals: nextGroup, mode: "insensitive" } }
-      });
-      if (clash) {
-        return reply.code(409).send({
-          error: `Grup RADIUS "${nextGroup}" sudah digunakan oleh profile voucher "${clash.name}".`
-        });
-      }
     }
 
     const updated = await prisma.voucherProfile.update({
@@ -382,7 +369,8 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
       }
     });
     await syncVoucherProfileToRadius({
-      radiusGroup: updated.radiusGroup,
+      groupKey: getVoucherRadiusGroupKey(updated.id),
+      mikrotikGroup: updated.radiusGroup,
       rateLimit: updated.rateLimit,
       addressList: updated.addressList,
       sharedUsers: updated.sharedUsers,
@@ -400,23 +388,91 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  // === VOUCHER STOK, TERJUAL, GENERATOR & AKSI (UNLIMITED) ===
+  // === VOUCHER STOK, TERJUAL, GENERATOR & AKSI (UNLIMITED + PAGINATED CEPAT) ===
   app.get("/api/vouchers", { preHandler: [requirePermission("voucher.view")] }, async (request) => {
     const tenantId = getEffectiveTenantId(request);
-    const q = request.query as { status?: string; search?: string; limit?: string };
+    const q = request.query as {
+      status?: string;
+      search?: string;
+      profileId?: string;
+      mitraId?: string;
+      nasId?: string;
+      batchId?: string;
+      page?: string;
+      pageSize?: string;
+      paginated?: string;
+      limit?: string;
+    };
     const where: Record<string, unknown> = { tenantId };
     if (q.status === "SOLD") {
       where.status = { in: ["ACTIVE", "EXPIRED"] };
     } else if (q.status && q.status !== "ALL") {
       where.status = q.status;
     }
-    if (q.search) {
+    if (q.profileId && q.profileId !== "ALL") where.profileId = q.profileId;
+    if (q.nasId && q.nasId !== "ALL") where.nasId = q.nasId;
+    if (q.batchId && q.batchId !== "ALL") where.batchId = q.batchId;
+    if (q.mitraId && q.mitraId !== "ALL") {
+      where.mitraId = q.mitraId === "PUSAT" ? null : q.mitraId;
+    }
+    if (q.search && q.search.trim()) {
+      const term = q.search.trim();
       where.OR = [
-        { code: { contains: q.search, mode: "insensitive" } },
-        { username: { contains: q.search, mode: "insensitive" } },
-        { outletName: { contains: q.search, mode: "insensitive" } }
+        { code: { contains: term, mode: "insensitive" } },
+        { username: { contains: term, mode: "insensitive" } },
+        { outletName: { contains: term, mode: "insensitive" } }
       ];
     }
+
+    if (q.paginated === "1" || q.page !== undefined) {
+      const pageSize = Math.min(250, Math.max(10, Number(q.pageSize) || 50));
+      const requestedPage = Math.max(1, Number(q.page) || 1);
+      const [total, groupedProfiles, profileList] = await Promise.all([
+        prisma.voucher.count({ where }),
+        prisma.voucher.groupBy({
+          by: ["profileId"],
+          where,
+          _count: { id: true }
+        }),
+        prisma.voucherProfile.findMany({
+          where: { tenantId },
+          select: { id: true, price: true, hpp: true }
+        })
+      ]);
+      const profMap = new Map(profileList.map((p) => [p.id, p]));
+      let totalPrice = 0;
+      let totalHpp = 0;
+      for (const g of groupedProfiles) {
+        const p = profMap.get(g.profileId);
+        if (p) {
+          totalPrice += p.price * g._count.id;
+          totalHpp += p.hpp * g._count.id;
+        }
+      }
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const page = Math.min(requestedPage, totalPages);
+      const items = await prisma.voucher.findMany({
+        where,
+        include: {
+          profile: { select: { id: true, name: true, price: true, hpp: true, commission: true, color: true } },
+          nas: { select: { id: true, name: true } },
+          mitra: { select: { id: true, name: true } },
+          batch: { select: { id: true, batchCode: true } }
+        },
+        orderBy: { createdAt: "desc" },
+        skip: (page - 1) * pageSize,
+        take: pageSize
+      });
+      return {
+        items,
+        total,
+        page,
+        pageSize,
+        totalPages,
+        stats: { totalCount: total, totalPrice, totalHpp }
+      };
+    }
+
     const maxRows = Math.min(50000, Math.max(100, Number(q.limit) || 5000));
     return prisma.voucher.findMany({
       where,
@@ -424,6 +480,29 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
       orderBy: { createdAt: "desc" },
       take: maxRows
     });
+  });
+
+  app.post("/api/vouchers/bulk-delete", { preHandler: [requirePermission("voucher.delete")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
+    const b = (request.body || {}) as { ids?: string[]; batchId?: string };
+    const where: Record<string, unknown> = { tenantId };
+    if (Array.isArray(b.ids) && b.ids.length > 0) {
+      where.id = { in: b.ids };
+    } else if (b.batchId) {
+      where.batchId = b.batchId;
+    } else {
+      return reply.code(400).send({ error: "Pilih voucher atau batch yang ingin dihapus" });
+    }
+    const targetRows = await prisma.voucher.findMany({
+      where,
+      select: { id: true, username: true }
+    });
+    if (targetRows.length === 0) return { ok: true, deleted: 0 };
+    await prisma.voucher.deleteMany({
+      where: { id: { in: targetRows.map((v) => v.id) } }
+    });
+    await removeVouchersBatchFromRadius(targetRows.map((v) => v.username));
+    return { ok: true, deleted: targetRows.length };
   });
 
   app.post("/api/vouchers/generate", { preHandler: [requirePermission("voucher.create")] }, async (request, reply) => {
@@ -499,20 +578,23 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
         }
       });
 
-      await tx.voucher.createMany({
-        data: generatedList.map((v) => ({
-          tenantId,
-          code: v.code,
-          username: v.username,
-          password: v.password,
-          batchId: batch.id,
-          profileId: profile.id,
-          nasId: d.nasId || null,
-          mitraId: d.mitraId || null,
-          outletName: d.outletName || null,
-          status: "UNUSED"
-        }))
-      });
+      for (let i = 0; i < generatedList.length; i += 2000) {
+        const chunk = generatedList.slice(i, i + 2000);
+        await tx.voucher.createMany({
+          data: chunk.map((v) => ({
+            tenantId,
+            code: v.code,
+            username: v.username,
+            password: v.password,
+            batchId: batch.id,
+            profileId: profile.id,
+            nasId: d.nasId || null,
+            mitraId: d.mitraId || null,
+            outletName: d.outletName || null,
+            status: "UNUSED"
+          }))
+        });
+      }
 
       return batch;
     }).catch((err) => {
@@ -522,15 +604,17 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
 
     if (!createdBatch) return;
 
+    const groupKey = getVoucherRadiusGroupKey(profile.id);
     await syncVoucherProfileToRadius({
-      radiusGroup: profile.radiusGroup,
+      groupKey,
+      mikrotikGroup: profile.radiusGroup,
       rateLimit: profile.rateLimit,
       addressList: profile.addressList,
       sharedUsers: profile.sharedUsers,
       quotaMb: profile.quotaMb,
       durationMin: profile.durationMin
     });
-    await syncVouchersBatchToRadius(generatedList, profile.radiusGroup);
+    await syncVouchersBatchToRadius(generatedList, groupKey);
 
     await prisma.auditLog.create({
       data: {

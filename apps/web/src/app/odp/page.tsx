@@ -224,7 +224,9 @@ export default function OdpPage() {
                       <th className="px-5 py-3 font-semibold">Port (Terisi/Total)</th>
                       <th className="px-5 py-3 font-semibold">Okupansi</th>
                       <th className="px-5 py-3 font-semibold">Lokasi</th>
-                      <th className="px-5 py-3 text-right font-semibold">Aksi</th>
+                      <th className="sticky right-0 z-10 bg-slate-50 px-5 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                        Aksi
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -240,7 +242,7 @@ export default function OdpPage() {
                           </StatusBadge>
                         </td>
                         <td className="px-5 py-3 text-xs">{o.location || "-"}</td>
-                        <td className="px-5 py-3 text-right">
+                        <td className="sticky right-0 bg-white px-5 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                           <div className="inline-flex gap-1">
                             <Button variant="ghost" size="sm" onClick={() => openEditOdp(o)} title="Edit ODP">
                               <Pencil className="h-4 w-4 text-sky-600" />

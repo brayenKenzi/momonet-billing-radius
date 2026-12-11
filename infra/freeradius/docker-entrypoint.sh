@@ -56,10 +56,33 @@ EOF
 
 ln -sf "${RADDB}/mods-available/sql" "${RADDB}/mods-enabled/sql"
 
-# Aktifkan sql di sites-available/default (authorize, accounting, session, post-auth)
+# Gunakan Stripped-User-Name jika diset oleh realm fleksibel, fallback ke User-Name
+PG_QUERIES="${RADDB}/mods-config/sql/main/postgresql/queries.conf"
+if [ -f "${PG_QUERIES}" ]; then
+  sed -i 's|^sql_user_name =.*|sql_user_name = "%{%{Stripped-User-Name}:-%{%{User-Name}:-none}}"|' "${PG_QUERIES}"
+fi
+
+# Aktifkan sql di sites-available/default + injeksi dynamic realm lookup via radius_realms
 DEFAULT_SITE="${RADDB}/sites-available/default"
 if [ -f "${DEFAULT_SITE}" ]; then
   sed -i 's/^[[:space:]]*#*[[:space:]]*-sql$/\tsql/' "${DEFAULT_SITE}"
+  if ! grep -q "BR_DYNAMIC_REALM" "${DEFAULT_SITE}"; then
+    awk '
+      {
+        print $0
+        if ($0 ~ /See "Authorization Queries" in mods-available\/sql/ || $0 ~ /See "Accounting queries" in mods-available\/sql/) {
+          print "\t# BR_DYNAMIC_REALM"
+          print "\tif (&User-Name =~ /^([^@]+)@([^@]+)$/) {"
+          print "\t\tif (\"%{sql:SELECT 1 FROM radius_realms r WHERE lower(r.realm) = lower(\x27%{2}\x27) AND r.is_active = true AND NOT EXISTS (SELECT 1 FROM radcheck c WHERE c.username = \x27%{User-Name}\x27) LIMIT 1}\" == \"1\") {"
+          print "\t\t\tupdate request {"
+          print "\t\t\t\t&Stripped-User-Name := \"%{1}\""
+          print "\t\t\t}"
+          print "\t\t}"
+          print "\t}"
+        }
+      }
+    ' "${DEFAULT_SITE}" > "${DEFAULT_SITE}.tmp" && mv "${DEFAULT_SITE}.tmp" "${DEFAULT_SITE}"
+  fi
 fi
 
 # Pastikan MikroTik dictionary ter-load

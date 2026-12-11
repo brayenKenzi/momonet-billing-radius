@@ -262,7 +262,7 @@ model ServiceProfile {
   serviceCategory ServiceCategory @default(PPP)
   tierType        TierType        @default(RUMAHAN)
   mediaType       MediaType       @default(FIBER_OPTIC)
-  radiusGroup     String          @unique
+  radiusGroup     String
   rateLimit       String          @default("")
   framedPool      String?
   sharedUsers     Int             @default(1)
@@ -276,6 +276,7 @@ model ServiceProfile {
   subscriptions   Subscription[]
 
   @@index([tenantId])
+  @@index([radiusGroup])
 }
 
 model Customer {
@@ -506,6 +507,8 @@ model SystemSetting {
   nmsLastSyncAt           DateTime?
   nmsLastSyncStatus       String?
   adminWhitelistIp        String?
+  radiusRealms            String   @default("momonet")
+  radiusStripRealm        Boolean  @default(true)
   updatedAt               DateTime @updatedAt
 }
 
@@ -515,7 +518,7 @@ model VoucherProfile {
   tenantId       String         @default("default")
   name           String
   color          String         @default("#007BFF")
-  radiusGroup    String         @unique
+  radiusGroup    String
   addressList    String?
   rateLimit      String         @default("")
   sharedUsers    Int            @default(1)
@@ -537,6 +540,7 @@ model VoucherProfile {
   voucherBatches VoucherBatch[]
 
   @@index([tenantId])
+  @@index([radiusGroup])
 }
 
 model VoucherBatch {
@@ -595,6 +599,8 @@ model Voucher {
 
   @@index([status, createdAt])
   @@index([tenantId])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, profileId, status])
 }
 
 model TopupInvoice {
