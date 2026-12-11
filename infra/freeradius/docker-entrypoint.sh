@@ -62,6 +62,12 @@ if [ -f "${PG_QUERIES}" ]; then
   sed -i 's|^sql_user_name =.*|sql_user_name = "%{%{Stripped-User-Name}:-%{%{User-Name}:-none}}"|' "${PG_QUERIES}"
 fi
 
+# Izinkan single-label MikroTik realm (contoh: user@momonet tanpa titik) di policy filter_username
+FILTER_POLICY="${RADDB}/policy.d/filter"
+if [ -f "${FILTER_POLICY}" ]; then
+  sed -i 's|&User-Name !~ /@(.+)\\\.(.+)\$/|\&User-Name !~ /@[A-Za-z0-9._-]+$/|' "${FILTER_POLICY}"
+fi
+
 # Aktifkan sql di sites-available/default + injeksi dynamic realm lookup via radius_realms
 DEFAULT_SITE="${RADDB}/sites-available/default"
 if [ -f "${DEFAULT_SITE}" ]; then
