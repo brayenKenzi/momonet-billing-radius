@@ -21,7 +21,8 @@ import {
   renderVoucherRowHtml,
   setVoucherMacLockInRadius,
   syncVoucherProfileToRadius,
-  syncVouchersBatchToRadius
+  syncVouchersBatchToRadius,
+  VOUCHER_CHARSETS
 } from "../services/voucher.service";
 import { listOfflineSessions, listOnlineSessions } from "../services/radius-sync.service";
 import { enqueueCoaDisconnect } from "../lib/queues";
@@ -528,15 +529,25 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     const totalPrice = profile.price * d.quantity;
     const costToDeduct = totalHpp > 0 ? totalHpp : totalPrice;
 
+    const charsetStr = VOUCHER_CHARSETS[d.codeCharset] || VOUCHER_CHARSETS.ALPHANUM_UPPER;
+    const maxCombinations = Math.pow(charsetStr.length, d.codeLength);
+    if (Number.isFinite(maxCombinations) && maxCombinations < d.quantity) {
+      return reply.code(400).send({
+        error: `Kombinasi karakter (${charsetStr.length} char) & panjang kode (${d.codeLength}) hanya cukup untuk ${maxCombinations.toLocaleString("id-ID")} kode unik. Perpanjang kode atau ubah kombinasi karakter.`
+      });
+    }
+
     const batchCode = `BATCH-${Date.now().toString().slice(-6)}`;
     const generatedList: Array<{ code: string; username: string; password: string }> = [];
     const seen = new Set<string>();
     while (generatedList.length < d.quantity) {
-      const code = generateSafeCode(d.codeLength, d.prefix.toUpperCase());
+      const code = generateSafeCode(d.codeLength, d.prefix, d.codeCharset);
       if (seen.has(code)) continue;
       seen.add(code);
       const password =
-        d.authMode === "KODE_SAMA" ? code : generateSafeCode(Math.max(4, d.codeLength - 1));
+        d.authMode === "KODE_SAMA"
+          ? code
+          : generateSafeCode(Math.max(4, d.codeLength), "", d.codeCharset);
       generatedList.push({ code, username: code, password });
     }
 

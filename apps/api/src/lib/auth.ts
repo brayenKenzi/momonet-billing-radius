@@ -1,6 +1,7 @@
 import { FastifyReply, FastifyRequest } from "fastify";
 import { prisma } from "./db";
 import { hashToken, verifyJwt } from "./crypto";
+import { resolveTenantByHost } from "./tenant-host";
 
 export interface AuthUser {
   id: string;
@@ -19,6 +20,7 @@ export interface AuthUser {
 declare module "fastify" {
   interface FastifyRequest {
     authUser?: AuthUser;
+    hostTenantId?: string;
   }
 }
 
@@ -111,6 +113,9 @@ export async function requireAuth(
     session.user.role.permissions.includes("*") &&
     (session.user.tenantId === "default" || !session.user.tenantId);
 
+  const hostTenant = await resolveTenantByHost(request).catch(() => null);
+  request.hostTenantId = hostTenant?.id;
+
   request.authUser = {
     id: session.user.id,
     tenantId: session.user.tenantId || "default",
@@ -129,9 +134,14 @@ export async function requireAuth(
 export function getEffectiveTenantId(request: FastifyRequest): string {
   const user = request.authUser;
   if (!user) return "default";
-  const headerTenant = String(request.headers["x-tenant-id"] || "").trim();
-  if (user.isSuperAdmin && headerTenant && headerTenant !== "ALL") {
-    return headerTenant;
+  if (user.isSuperAdmin) {
+    if (request.hostTenantId && request.hostTenantId !== "default") {
+      return request.hostTenantId;
+    }
+    const headerTenant = String(request.headers["x-tenant-id"] || "").trim();
+    if (headerTenant && headerTenant !== "ALL") {
+      return headerTenant;
+    }
   }
   return user.tenantId || "default";
 }

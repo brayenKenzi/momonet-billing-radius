@@ -36,4 +36,21 @@ describe("voucher & mitra helpers", () => {
     expect(res.usoAmount).toBe(125000);
     expect(res.totalObligation).toBe(175000);
   });
+
+  it("supports lowercase, uppercase, mixed, and numeric voucher code charsets", () => {
+    const lower = generateSafeCode(8, "vc", "ALPHANUM_LOWER");
+    expect(lower).toMatch(/^vc[a-z2-9]{8}$/);
+
+    const numeric = generateSafeCode(6, "11", "NUMERIC");
+    expect(numeric).toMatch(/^11[0-9]{6}$/);
+
+    const alphaUpper = generateSafeCode(6, "", "ALPHA_UPPER");
+    expect(alphaUpper).toMatch(/^[A-Z]{6}$/);
+
+    const alphaLower = generateSafeCode(6, "", "ALPHA_LOWER");
+    expect(alphaLower).toMatch(/^[a-z]{6}$/);
+
+    const mixed = generateSafeCode(10, "", "ALPHANUM_MIXED");
+    expect(mixed).toMatch(/^[A-Za-z2-9]{10}$/);
+  });
 });

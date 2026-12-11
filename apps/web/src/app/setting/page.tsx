@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Copy, ImagePlus, MapPin, Pencil, Plus, Save, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, Globe, ImagePlus, MapPin, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { BrandMark } from "@/components/BrandMark";
 import {
@@ -38,7 +38,22 @@ interface SettingPayload {
   genieacsNbiUrl: string;
   radiusRealms: string;
   radiusStripRealm: boolean;
+  saasBaseDomain: string;
   adminWhitelistIp: string | null;
+}
+
+interface SubdomainSiteRow {
+  id: string;
+  code: string;
+  name: string;
+  domain: string | null;
+  isActive: boolean;
+  stats: {
+    users: number;
+    routers: number;
+    customers: number;
+    vouchers: number;
+  };
 }
 
 interface ApiKeyRow {
@@ -76,6 +91,15 @@ export default function SettingPage() {
   const [newKeyName, setNewKeyName] = useState("");
   const [newKeyIp, setNewKeyIp] = useState("");
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [sites, setSites] = useState<SubdomainSiteRow[]>([]);
+  const [siteBusy, setSiteBusy] = useState(false);
+  const [newSite, setNewSite] = useState({
+    code: "",
+    name: "",
+    adminUsername: "",
+    adminPassword: ""
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
@@ -83,15 +107,23 @@ export default function SettingPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const [s, ks, regs] = await Promise.all([
+      const [s, ks, regs, me] = await Promise.all([
         apiFetch<SettingPayload>("/api/settings"),
         apiFetch<ApiKeyRow[]>("/api/api-keys").catch(() => []),
-        apiFetch<RegionRow[]>("/api/regions").catch(() => [])
+        apiFetch<RegionRow[]>("/api/regions").catch(() => []),
+        apiFetch<{ user?: { isSuperAdmin?: boolean } }>("/api/auth/me").catch(() => ({ user: undefined }))
       ]);
+      const superFlag = Boolean(me?.user?.isSuperAdmin);
+      setIsSuperAdmin(superFlag);
+      if (superFlag) {
+        const tenantList = await apiFetch<SubdomainSiteRow[]>("/api/tenants").catch(() => []);
+        setSites(tenantList);
+      }
       setForm({
         ...s,
         radiusRealms: s.radiusRealms ?? "momonet",
-        radiusStripRealm: s.radiusStripRealm ?? true
+        radiusStripRealm: s.radiusStripRealm ?? true,
+        saasBaseDomain: s.saasBaseDomain ?? "brayenkenzi.my.id"
       });
       setApiKeys(ks);
       setRegions(regs);
@@ -176,6 +208,53 @@ export default function SettingPage() {
       await load();
     } catch (err) {
       setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menghapus wilayah" });
+    }
+  };
+
+  const handleCreateSite = async () => {
+    const cleanCode = newSite.code.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!cleanCode || cleanCode.length < 2 || !newSite.name.trim()) {
+      setNotice({ type: "error", message: "Nama subdomain & Nama ISP wajib diisi (min 2 karakter)." });
+      return;
+    }
+    if (newSite.adminUsername.trim().length < 3 || newSite.adminPassword.length < 6) {
+      setNotice({ type: "error", message: "Username admin min 3 karakter & password min 6 karakter." });
+      return;
+    }
+    setSiteBusy(true);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ subdomainUrl?: string }>("/api/tenants", {
+        method: "POST",
+        body: JSON.stringify({
+          code: cleanCode,
+          name: newSite.name.trim(),
+          adminUsername: newSite.adminUsername.trim(),
+          adminPassword: newSite.adminPassword
+        })
+      });
+      setNewSite({ code: "", name: "", adminUsername: "", adminPassword: "" });
+      setNotice({
+        type: "success",
+        message: `Subdomain site ${res.subdomainUrl || cleanCode} berhasil dibuat otomatis.`
+      });
+      await load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal membuat subdomain site" });
+    } finally {
+      setSiteBusy(false);
+    }
+  };
+
+  const handleDeleteSite = async (site: SubdomainSiteRow) => {
+    if (!confirm(`Hapus site "${site.name}" (${site.domain || site.code})?`)) return;
+    setNotice(null);
+    try {
+      await apiFetch(`/api/tenants/${site.id}`, { method: "DELETE" });
+      setNotice({ type: "success", message: `Site "${site.name}" berhasil dihapus.` });
+      await load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menghapus site" });
     }
   };
 
@@ -396,6 +475,157 @@ export default function SettingPage() {
                       disabled={!form.radiusStripRealm}
                     />
                   </div>
+
+                  {isSuperAdmin ? (
+                    <div className="mt-4 space-y-5 rounded-2xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                            <Globe className="h-4 w-4 text-teal-600" />
+                            Auto-Subdomain Multi-Site &amp; Billing Terpisah
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Setiap site mendapatkan database billing terisolasi &amp; alamat subdomain otomatis
+                            (misal: <code>qairennet.{form.saasBaseDomain || "brayenkenzi.my.id"}</code>).
+                          </p>
+                        </div>
+                      </div>
+
+                      <Input
+                        label="Domain Induk Auto-Subdomain"
+                        placeholder="brayenkenzi.my.id"
+                        value={form.saasBaseDomain || "brayenkenzi.my.id"}
+                        onChange={(e) => setForm({ ...form, saasBaseDomain: e.target.value })}
+                      />
+
+                      <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
+                        <strong>Setup Cloudflare Wildcard (Cukup 1x):</strong> Pada Cloudflare Zero Trust Tunnel
+                        tambahkan Public Hostname wildcard{" "}
+                        <code>*.{form.saasBaseDomain || "brayenkenzi.my.id"}</code> mengarah ke{" "}
+                        <code>http://127.0.0.1:4100</code>. Setelah itu setiap subdomain baru langsung aktif
+                        otomatis tanpa konfigurasi ulang server atau tunnel.
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <Input
+                          label="Nama Subdomain *"
+                          placeholder="qairennet"
+                          value={newSite.code}
+                          onChange={(e) => setNewSite({ ...newSite, code: e.target.value.toLowerCase() })}
+                        />
+                        <Input
+                          label="Nama ISP / Site *"
+                          placeholder="Qairen Net"
+                          value={newSite.name}
+                          onChange={(e) => setNewSite({ ...newSite, name: e.target.value })}
+                        />
+                        <Input
+                          label="Username Admin Site *"
+                          placeholder="adminqairen"
+                          value={newSite.adminUsername}
+                          onChange={(e) => setNewSite({ ...newSite, adminUsername: e.target.value })}
+                        />
+                        <Input
+                          label="Password Admin Site *"
+                          type="password"
+                          placeholder="Min 6 karakter"
+                          value={newSite.adminPassword}
+                          onChange={(e) => setNewSite({ ...newSite, adminPassword: e.target.value })}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs text-slate-500">
+                          Preview URL:{" "}
+                          <code className="font-mono font-semibold text-teal-700 dark:text-teal-300">
+                            https://
+                            {(newSite.code || "sitebaru")
+                              .trim()
+                              .toLowerCase()
+                              .replace(/[^a-z0-9-]+/g, "-")}
+                            .{form.saasBaseDomain || "brayenkenzi.my.id"}
+                          </code>
+                        </div>
+                        <Button type="button" onClick={handleCreateSite} disabled={siteBusy}>
+                          <Plus className="h-4 w-4" />{" "}
+                          {siteBusy ? "Membuat..." : "Buat Subdomain Site"}
+                        </Button>
+                      </div>
+
+                      {sites.length > 0 ? (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                              <tr>
+                                <th className="px-3 py-2.5 font-semibold">Nama Site</th>
+                                <th className="px-3 py-2.5 font-semibold">Subdomain</th>
+                                <th className="px-3 py-2.5 font-semibold">Statistik</th>
+                                <th className="px-3 py-2.5 font-semibold">Status</th>
+                                <th className="px-3 py-2.5 text-right font-semibold">Aksi</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                              {sites.map((site) => {
+                                const displayDomain =
+                                  site.domain ||
+                                  (site.id === "default"
+                                    ? `billing.${form.saasBaseDomain || "brayenkenzi.my.id"}`
+                                    : `${site.code}.${form.saasBaseDomain || "brayenkenzi.my.id"}`);
+                                return (
+                                  <tr key={site.id}>
+                                    <td className="px-3 py-2.5 font-semibold text-slate-900 dark:text-slate-100">
+                                      {site.name}
+                                    </td>
+                                    <td className="px-3 py-2.5 font-mono">
+                                      <a
+                                        href={`https://${displayDomain}`}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-teal-600 hover:underline dark:text-teal-400"
+                                      >
+                                        {displayDomain}
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    </td>
+                                    <td className="tabular-nums px-3 py-2.5 text-slate-500">
+                                      {site.stats.routers} NAS · {site.stats.customers} Plg ·{" "}
+                                      {site.stats.vouchers} VC
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <span
+                                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                          site.isActive
+                                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                            : "bg-rose-100 text-rose-700"
+                                        }`}
+                                      >
+                                        {site.isActive ? "AKTIF" : "NONAKTIF"}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right">
+                                      {site.id !== "default" ? (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => handleDeleteSite(site)}
+                                          title="Hapus Site"
+                                        >
+                                          <Trash2 className="h-4 w-4 text-rose-500" />
+                                        </Button>
+                                      ) : (
+                                        <span className="text-[11px] text-slate-400">Utama</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 

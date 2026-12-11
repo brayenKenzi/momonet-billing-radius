@@ -179,6 +179,9 @@ export const generateVoucherBatchSchema = z.object({
   quantity: z.coerce.number().int().min(1).max(100000),
   prefix: z.string().max(10).default(""),
   codeLength: z.coerce.number().int().min(4).max(16).default(6),
+  codeCharset: z
+    .enum(["ALPHANUM_LOWER", "ALPHANUM_UPPER", "ALPHANUM_MIXED", "NUMERIC", "ALPHA_UPPER", "ALPHA_LOWER"])
+    .default("ALPHANUM_UPPER"),
   authMode: z.enum(["KODE_SAMA", "USER_PASS"]).default("KODE_SAMA"),
   deductMitraBalance: z.boolean().default(false)
 });

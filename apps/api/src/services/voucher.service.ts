@@ -1,13 +1,33 @@
 import crypto from "crypto";
 import { getRadiusPool } from "../lib/db";
 
-const SAFE_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Tanpa 0, O, 1, I
+export type VoucherCodeCharset =
+  | "ALPHANUM_LOWER"
+  | "ALPHANUM_UPPER"
+  | "ALPHANUM_MIXED"
+  | "NUMERIC"
+  | "ALPHA_UPPER"
+  | "ALPHA_LOWER";
 
-export function generateSafeCode(length: number, prefix = ""): string {
+export const VOUCHER_CHARSETS: Record<VoucherCodeCharset, string> = {
+  ALPHANUM_UPPER: "ABCDEFGHJKLMNPQRSTUVWXYZ23456789",
+  ALPHANUM_LOWER: "abcdefghjkmnpqrstuvwxyz23456789",
+  ALPHANUM_MIXED: "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789",
+  NUMERIC: "0123456789",
+  ALPHA_UPPER: "ABCDEFGHJKLMNPQRSTUVWXYZ",
+  ALPHA_LOWER: "abcdefghjkmnpqrstuvwxyz"
+};
+
+export function generateSafeCode(
+  length: number,
+  prefix = "",
+  charset: VoucherCodeCharset = "ALPHANUM_UPPER"
+): string {
+  const pool = VOUCHER_CHARSETS[charset] || VOUCHER_CHARSETS.ALPHANUM_UPPER;
   const bytes = crypto.randomBytes(length);
   let out = prefix;
   for (let i = 0; i < length; i++) {
-    out += SAFE_CHARSET[bytes[i] % SAFE_CHARSET.length];
+    out += pool[bytes[i] % pool.length];
   }
   return out;
 }

@@ -25,6 +25,10 @@ async function proxyRequest(
     const val = request.headers.get(name);
     if (val) headers.set(name, val);
   }
+  const forwardedHost = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  if (forwardedHost) headers.set("x-forwarded-host", forwardedHost);
+  const forwardedProto = request.headers.get("x-forwarded-proto") || request.nextUrl.protocol.replace(":", "");
+  if (forwardedProto) headers.set("x-forwarded-proto", forwardedProto);
 
   const hasBody = !["GET", "HEAD"].includes(request.method);
   const body = hasBody ? await request.arrayBuffer() : undefined;

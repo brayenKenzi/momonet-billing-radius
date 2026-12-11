@@ -98,8 +98,9 @@ export default function VoucherStokPage() {
     nasId: "",
     outletName: "",
     quantity: "50",
-    prefix: "VC",
+    prefix: "vc",
     codeLength: "6",
+    codeCharset: "ALPHANUM_LOWER",
     authMode: "KODE_SAMA",
     deductMitraBalance: false
   });
@@ -583,9 +584,10 @@ export default function VoucherStokPage() {
               required
             />
           </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Input
               label="Prefix Kode"
+              placeholder="Contoh: vc"
               value={genForm.prefix}
               onChange={(e) => setGenForm({ ...genForm, prefix: e.target.value })}
             />
@@ -598,6 +600,18 @@ export default function VoucherStokPage() {
               onChange={(e) => setGenForm({ ...genForm, codeLength: e.target.value })}
             />
             <Select
+              label="Kombinasi Karakter"
+              value={genForm.codeCharset}
+              onChange={(e) => setGenForm({ ...genForm, codeCharset: e.target.value })}
+            >
+              <option value="ALPHANUM_LOWER">Huruf Kecil + Angka (abc234)</option>
+              <option value="ALPHANUM_UPPER">Huruf Besar + Angka (ABC234)</option>
+              <option value="ALPHANUM_MIXED">Besar/Kecil + Angka (AbC234)</option>
+              <option value="NUMERIC">Angka Saja (0-9)</option>
+              <option value="ALPHA_UPPER">Huruf Besar Saja (A-Z)</option>
+              <option value="ALPHA_LOWER">Huruf Kecil Saja (a-z)</option>
+            </Select>
+            <Select
               label="Mode Login"
               value={genForm.authMode}
               onChange={(e) => setGenForm({ ...genForm, authMode: e.target.value })}
@@ -605,6 +619,30 @@ export default function VoucherStokPage() {
               <option value="KODE_SAMA">Username = Password</option>
               <option value="USER_PASS">Username & Password Terpisah</option>
             </Select>
+          </div>
+          <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-2.5 text-xs text-teal-900 dark:border-teal-900/60 dark:bg-teal-950/30 dark:text-teal-200">
+            {(() => {
+              const sampleMap: Record<string, string> = {
+                ALPHANUM_LOWER: "k7m3p9a2b4c6d8e5",
+                ALPHANUM_UPPER: "K7M3P9A2B4C6D8E5",
+                ALPHANUM_MIXED: "k7M3p9A2b4C6d8E5",
+                NUMERIC: "8492037156482910",
+                ALPHA_UPPER: "KMNPQRSTVWXYZABC",
+                ALPHA_LOWER: "kmnpqrstvwxyzabc"
+              };
+              const len = Math.min(16, Math.max(4, Number(genForm.codeLength) || 6));
+              const sample = (sampleMap[genForm.codeCharset] || sampleMap.ALPHANUM_UPPER).slice(0, len);
+              const userEx = `${genForm.prefix}${sample}`;
+              const passEx = genForm.authMode === "KODE_SAMA" ? userEx : sample.split("").reverse().join("");
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">Preview Contoh Format Kode:</span>
+                  <span className="font-mono">
+                    User: <strong>{userEx}</strong> · Pass: <strong>{passEx}</strong>
+                  </span>
+                </div>
+              );
+            })()}
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Select

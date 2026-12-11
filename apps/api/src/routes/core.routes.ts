@@ -3,6 +3,7 @@ import { changePasswordSchema, loginSchema, nasDeviceSchema, serviceProfileSchem
 import { prisma, getRadiusPool, getRedis } from "../lib/db";
 import { decryptSecret, encryptSecret, hashPassword, hashToken, signJwt, verifyPassword } from "../lib/crypto";
 import { getEffectiveTenantId, requireAuth, requirePermission } from "../lib/auth";
+import { resolveTenantByHost } from "../lib/tenant-host";
 import { createRateLimiter } from "../lib/rate-limit";
 import {
   closeStaleSession,
@@ -127,6 +128,19 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
     const isSuperAdmin =
       user.role.permissions.includes("*") && (!user.tenantId || user.tenantId === "default");
+
+    const hostTenant = await resolveTenantByHost(request).catch(() => null);
+    if (hostTenant) {
+      if (!hostTenant.isActive) {
+        return reply.code(403).send({ error: `Akun Site "${hostTenant.name}" sedang dinonaktifkan` });
+      }
+      if (hostTenant.expiredAt && hostTenant.expiredAt < new Date()) {
+        return reply.code(403).send({ error: `Masa aktif Site "${hostTenant.name}" telah berakhir` });
+      }
+      if (!isSuperAdmin && (user.tenantId || "default") !== hostTenant.id) {
+        return reply.code(403).send({ error: "Akun ini tidak terdaftar untuk subdomain ini" });
+      }
+    }
 
     const token = signJwt({ sub: user.id, username: user.username, role: user.role.name });
     const expiresAt = new Date(Date.now() + 7 * 86400 * 1000);

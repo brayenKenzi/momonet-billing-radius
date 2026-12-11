@@ -71,7 +71,6 @@ export const SIDEBAR_MENU: NavItem[] = [
   { id: "transaksi", label: "Transaksi", href: "/transaksi", icon: "ArrowLeftRight" },
   { id: "whatsapp", label: "WhatsApp", href: "/whatsapp", icon: "MessageSquare" },
   { id: "setting", label: "Setting", href: "/setting", icon: "Settings" },
-  { id: "tenants", label: "Akun RADIUS / Site", href: "/tenants", icon: "Building2" },
   { id: "tools", label: "Tools", href: "/tools", icon: "Wrench" },
   { id: "admin", label: "Admin", href: "/admin", icon: "ShieldCheck" },
   { id: "logs", label: "Logs", href: "/logs", icon: "ScrollText" },

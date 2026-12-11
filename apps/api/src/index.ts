@@ -3,7 +3,7 @@ import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
 import { registerCoreRoutes } from "./routes/core.routes";
 import { registerBillingRoutes } from "./routes/billing.routes";
-import { registerSystemRoutes } from "./routes/system.routes";
+import { registerSystemRoutes, syncAllActiveRadiusRealms } from "./routes/system.routes";
 import { registerVoucherMitraRoutes } from "./routes/voucher-mitra.routes";
 import { registerPortalTicketFtthRoutes } from "./routes/portal-ticket-ftth.routes";
 import { registerNetworkAutomationRoutes } from "./routes/network-automation.routes";
@@ -12,7 +12,6 @@ import { decryptSecret } from "./lib/crypto";
 import {
   getServiceRadiusGroupKey,
   syncProfileToRadius,
-  syncRadiusRealms,
   syncSubscriptionToRadius
 } from "./services/radius-sync.service";
 import { getVoucherRadiusGroupKey, syncVoucherProfileToRadius } from "./services/voucher.service";
@@ -126,12 +125,12 @@ async function bootstrap() {
 
   // Sinkronkan tabel radius_realms & isolasi group SUB_<id> / VC_<id> saat startup
   try {
-    const sys = await prisma.systemSetting.upsert({
+    await prisma.systemSetting.upsert({
       where: { id: "default" },
       update: {},
       create: { id: "default" }
     });
-    await syncRadiusRealms(sys.radiusRealms, sys.radiusStripRealm);
+    await syncAllActiveRadiusRealms();
 
     const [svcProfiles, vcProfiles, subs] = await Promise.all([
       prisma.serviceProfile.findMany(),
