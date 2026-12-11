@@ -56,6 +56,20 @@ interface SubdomainSiteRow {
   };
 }
 
+interface SaasOrderRow {
+  id: string;
+  orderCode: string;
+  planName: string;
+  billingCycle: string;
+  amount: number;
+  domain: string;
+  ispName: string;
+  ownerName: string;
+  ownerPhone: string;
+  status: string;
+  createdAt: string;
+}
+
 interface ApiKeyRow {
   id: string;
   name: string;
@@ -93,6 +107,7 @@ export default function SettingPage() {
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [sites, setSites] = useState<SubdomainSiteRow[]>([]);
+  const [saasOrders, setSaasOrders] = useState<SaasOrderRow[]>([]);
   const [siteBusy, setSiteBusy] = useState(false);
   const [newSite, setNewSite] = useState({
     code: "",
@@ -116,8 +131,12 @@ export default function SettingPage() {
       const superFlag = Boolean(me?.user?.isSuperAdmin);
       setIsSuperAdmin(superFlag);
       if (superFlag) {
-        const tenantList = await apiFetch<SubdomainSiteRow[]>("/api/tenants").catch(() => []);
+        const [tenantList, orderList] = await Promise.all([
+          apiFetch<SubdomainSiteRow[]>("/api/tenants").catch(() => []),
+          apiFetch<SaasOrderRow[]>("/api/saas/orders").catch(() => [])
+        ]);
         setSites(tenantList);
+        setSaasOrders(orderList);
       }
       setForm({
         ...s,
@@ -255,6 +274,23 @@ export default function SettingPage() {
       await load();
     } catch (err) {
       setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal menghapus site" });
+    }
+  };
+
+  const handleConfirmSaasOrder = async (ord: SaasOrderRow) => {
+    if (!confirm(`Konfirmasi lunas & aktifkan otomatis subdomain ${ord.domain} untuk ${ord.ispName}?`)) {
+      return;
+    }
+    setNotice(null);
+    try {
+      await apiFetch(`/api/saas/orders/${ord.id}/confirm`, { method: "POST" });
+      setNotice({
+        type: "success",
+        message: `Order ${ord.orderCode} dikonfirmasi & subdomain https://${ord.domain} aktif.`
+      });
+      await load();
+    } catch (err) {
+      setNotice({ type: "error", message: err instanceof Error ? err.message : "Gagal aktivasi order" });
     }
   };
 
@@ -622,6 +658,74 @@ export default function SettingPage() {
                               })}
                             </tbody>
                           </table>
+                        </div>
+                      ) : null}
+
+                      {saasOrders.length > 0 ? (
+                        <div className="space-y-2 pt-2">
+                          <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                            Pesanan Pendaftaran Subdomain Otomatis ({saasOrders.length})
+                          </h4>
+                          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                                <tr>
+                                  <th className="px-3 py-2.5 font-semibold">Order</th>
+                                  <th className="px-3 py-2.5 font-semibold">ISP &amp; Subdomain</th>
+                                  <th className="px-3 py-2.5 font-semibold">Paket / Nominal</th>
+                                  <th className="px-3 py-2.5 font-semibold">Status</th>
+                                  <th className="px-3 py-2.5 text-right font-semibold">Aksi</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                                {saasOrders.map((ord) => (
+                                  <tr key={ord.id}>
+                                    <td className="px-3 py-2.5 font-mono text-[11px] font-semibold">
+                                      {ord.orderCode}
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <div className="font-semibold">{ord.ispName}</div>
+                                      <div className="font-mono text-[11px] text-teal-600 dark:text-teal-400">
+                                        {ord.domain}
+                                      </div>
+                                    </td>
+                                    <td className="tabular-nums px-3 py-2.5">
+                                      <div>{ord.planName}</div>
+                                      <div className="font-mono font-bold">
+                                        Rp {ord.amount.toLocaleString("id-ID")}
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <span
+                                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                          ord.status === "PAID"
+                                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                            : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                                        }`}
+                                      >
+                                        {ord.status}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right">
+                                      {ord.status !== "PAID" ? (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          onClick={() => handleConfirmSaasOrder(ord)}
+                                        >
+                                          Konfirmasi Lunas &amp; Aktifkan
+                                        </Button>
+                                      ) : (
+                                        <span className="text-[11px] font-semibold text-emerald-600">
+                                          Aktif
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       ) : null}
                     </div>

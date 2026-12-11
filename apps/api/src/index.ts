@@ -7,6 +7,7 @@ import { registerSystemRoutes, syncAllActiveRadiusRealms } from "./routes/system
 import { registerVoucherMitraRoutes } from "./routes/voucher-mitra.routes";
 import { registerPortalTicketFtthRoutes } from "./routes/portal-ticket-ftth.routes";
 import { registerNetworkAutomationRoutes } from "./routes/network-automation.routes";
+import { registerSaasRoutes } from "./routes/saas.routes";
 import { prisma } from "./lib/db";
 import { decryptSecret } from "./lib/crypto";
 import {
@@ -104,6 +105,7 @@ async function bootstrap() {
   await registerVoucherMitraRoutes(app);
   await registerPortalTicketFtthRoutes(app);
   await registerNetworkAutomationRoutes(app);
+  await registerSaasRoutes(app);
 
   await prisma.tenant
     .upsert({

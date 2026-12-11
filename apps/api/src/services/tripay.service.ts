@@ -3,6 +3,7 @@ import { prisma } from "../lib/db";
 import { decryptSecret } from "../lib/crypto";
 import { settleInvoicePayment } from "./billing.service";
 import { createAndEnqueueWaLog } from "./fonnte.service";
+import { provisionTenantFromOrder } from "./saas.service";
 
 interface TripayRuntimeConfig {
   env: "sandbox" | "production";
@@ -186,6 +187,86 @@ export async function createTripayTransaction(invoiceId: string, channelCode: st
   return pgTx;
 }
 
+export async function createSaasTripayTransaction(
+  order: {
+    orderCode: string;
+    planSlug: string;
+    planName: string;
+    billingCycle: string;
+    amount: number;
+    ispName: string;
+    ownerName: string;
+    ownerPhone: string;
+    domain: string;
+  },
+  channelCode: string
+) {
+  const cfg = await getTripayConfig();
+  if (!cfg.apiKey || !cfg.privateKey || !cfg.merchantCode) {
+    throw new Error("Kredensial Tripay (Merchant Code, API Key, Private Key) belum dikonfigurasi");
+  }
+
+  const signature = createTripaySignature({
+    merchantCode: cfg.merchantCode,
+    merchantRef: order.orderCode,
+    amount: order.amount,
+    privateKey: cfg.privateKey
+  });
+
+  const publicUrl = process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id";
+  const payload = {
+    method: channelCode,
+    merchant_ref: order.orderCode,
+    amount: order.amount,
+    customer_name: order.ownerName,
+    customer_email: `admin@${order.domain}`,
+    customer_phone: order.ownerPhone,
+    order_items: [
+      {
+        sku: order.planSlug.toUpperCase(),
+        name: `${order.planName} (${order.billingCycle === "YEARLY" ? "Tahunan" : "Bulanan"}) - ${order.domain}`,
+        price: order.amount,
+        quantity: 1
+      }
+    ],
+    callback_url: `${publicUrl}/api/webhooks/tripay`,
+    return_url: `${publicUrl}/daftar?order=${encodeURIComponent(order.orderCode)}`,
+    expired_time: Math.floor(Date.now() / 1000) + 24 * 3600,
+    signature
+  };
+
+  const resp = await fetch(`${cfg.baseUrl}/transaction/create`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const result = (await resp.json()) as {
+    success?: boolean;
+    message?: string;
+    data?: {
+      reference: string;
+      merchant_ref: string;
+      payment_method: string;
+      payment_name: string;
+      pay_code?: string;
+      checkout_url?: string;
+      amount: number;
+      status: string;
+      expired_time?: number;
+    };
+  };
+
+  if (!resp.ok || !result.success || !result.data) {
+    throw new Error(result.message || "Gagal membuat tagihan Tripay");
+  }
+
+  return result.data;
+}
+
 export async function processTripayWebhook(rawBody: string, signatureHeader: string) {
   const cfg = await getTripayConfig();
   if (!verifyTripayCallbackSignature(rawBody, signatureHeader, cfg.privateKey)) {
@@ -204,6 +285,29 @@ export async function processTripayWebhook(rawBody: string, signatureHeader: str
     status: string;
     paid_at?: number;
   };
+
+  if (payload.merchant_ref?.startsWith("SAAS-")) {
+    const order = await prisma.tenantOrder.findUnique({
+      where: { orderCode: payload.merchant_ref }
+    });
+    if (!order) {
+      throw new Error(`Order pendaftaran tidak ditemukan: ${payload.merchant_ref}`);
+    }
+    if (order.status === "PAID" && order.provisionedAt) {
+      return { success: true, idempotent: true, unisolated: false };
+    }
+    await prisma.tenantOrder.update({
+      where: { id: order.id },
+      data: {
+        status: payload.status,
+        paidAt: payload.status === "PAID" ? new Date((payload.paid_at || Date.now() / 1000) * 1000) : null
+      }
+    });
+    if (payload.status === "PAID") {
+      await provisionTenantFromOrder(order.id);
+    }
+    return { success: true, idempotent: false, unisolated: false };
+  }
 
   const pgTx = await prisma.pgTransaction.findUnique({
     where: { externalRef: payload.reference }

@@ -29,7 +29,7 @@ export async function resolveTenantByHost(request: FastifyRequest) {
   if (byDomain) return byDomain;
 
   const label = extractSubdomainLabel(host);
-  if (!label || label === "billing" || label === "www") {
+  if (!label || label === "billing" || label === "radius" || label === "www") {
     return null;
   }
 

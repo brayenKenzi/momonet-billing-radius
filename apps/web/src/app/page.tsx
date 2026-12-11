@@ -1,5 +1,17 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { SaasLandingPage } from "@/components/saas/SaasLandingPage";
 
-export default function RootPage() {
+export const dynamic = "force-dynamic";
+
+export default async function RootPage() {
+  const hdrs = await headers();
+  const rawHost = hdrs.get("x-forwarded-host") || hdrs.get("host") || "";
+  const cleanHost = rawHost.split(",")[0].trim().toLowerCase().replace(/:\d+$/, "");
+
+  if (cleanHost.startsWith("radius.")) {
+    return <SaasLandingPage onHomeHref="/" />;
+  }
+
   redirect("/home");
 }
