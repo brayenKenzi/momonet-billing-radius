@@ -119,10 +119,10 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     const tenant = await prisma.tenant.findUnique({
       where: { id: user.tenantId || "default" }
     });
-    if (tenant && !tenant.isActive) {
+    if (tenant && tenant.id !== "default" && !tenant.isActive) {
       return reply.code(403).send({ error: `Akun Site "${tenant.name}" sedang dinonaktifkan` });
     }
-    if (tenant?.expiredAt && tenant.expiredAt < new Date()) {
+    if (tenant && tenant.id !== "default" && tenant.expiredAt && tenant.expiredAt < new Date()) {
       return reply.code(403).send({ error: `Masa aktif Site "${tenant.name}" telah berakhir` });
     }
 
@@ -131,10 +131,10 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
     const hostTenant = await resolveTenantByHost(request).catch(() => null);
     if (hostTenant) {
-      if (!hostTenant.isActive) {
+      if (hostTenant.id !== "default" && !hostTenant.isActive) {
         return reply.code(403).send({ error: `Akun Site "${hostTenant.name}" sedang dinonaktifkan` });
       }
-      if (hostTenant.expiredAt && hostTenant.expiredAt < new Date()) {
+      if (hostTenant.id !== "default" && hostTenant.expiredAt && hostTenant.expiredAt < new Date()) {
         return reply.code(403).send({ error: `Masa aktif Site "${hostTenant.name}" telah berakhir` });
       }
       if (!isSuperAdmin && (user.tenantId || "default") !== hostTenant.id) {

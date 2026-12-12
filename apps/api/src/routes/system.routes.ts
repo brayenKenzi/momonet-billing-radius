@@ -902,8 +902,12 @@ export async function registerSystemRoutes(app: FastifyInstance) {
         ...(b.maxVouchers !== undefined ? { maxVouchers: Math.max(0, Number(b.maxVouchers) || 0) } : {}),
         ...(b.monthlyFee !== undefined ? { monthlyFee: Math.max(0, Number(b.monthlyFee) || 0) } : {}),
         ...(b.radiusPrefix !== undefined ? { radiusPrefix: b.radiusPrefix.trim().toUpperCase() } : {}),
-        ...(b.isActive !== undefined ? { isActive: Boolean(b.isActive) } : {}),
-        ...(b.expiredAt !== undefined ? { expiredAt: b.expiredAt ? new Date(b.expiredAt) : null } : {}),
+        ...(id === "default"
+          ? { isActive: true, expiredAt: null }
+          : {
+              ...(b.isActive !== undefined ? { isActive: Boolean(b.isActive) } : {}),
+              ...(b.expiredAt !== undefined ? { expiredAt: b.expiredAt ? new Date(b.expiredAt) : null } : {})
+            }),
         ...(b.note !== undefined ? { note: b.note?.trim() || null } : {})
       }
     });

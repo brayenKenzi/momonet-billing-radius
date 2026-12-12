@@ -100,11 +100,11 @@ export async function requireAuth(
   const tenant = await prisma.tenant.findUnique({
     where: { id: session.user.tenantId || "default" }
   });
-  if (tenant && !tenant.isActive) {
+  if (tenant && tenant.id !== "default" && !tenant.isActive) {
     reply.code(403).send({ error: `Akun Site / Tenant "${tenant.name}" sedang dinonaktifkan` });
     return;
   }
-  if (tenant?.expiredAt && tenant.expiredAt < new Date()) {
+  if (tenant && tenant.id !== "default" && tenant.expiredAt && tenant.expiredAt < new Date()) {
     reply.code(403).send({ error: `Masa sewa Site / Tenant "${tenant.name}" telah berakhir` });
     return;
   }
