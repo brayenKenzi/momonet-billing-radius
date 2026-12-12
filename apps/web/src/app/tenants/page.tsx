@@ -269,7 +269,7 @@ export default function TenantsPage() {
                     <th className="px-4 py-3 font-semibold">Statistik Penggunaan</th>
                     <th className="px-4 py-3 font-semibold">Biaya Sewa / Masa Aktif</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="sticky right-0 z-10 bg-slate-50 px-4 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                    <th className="whitespace-nowrap bg-slate-50 px-4 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
                       Aksi
                     </th>
                   </tr>
@@ -322,7 +322,7 @@ export default function TenantsPage() {
                           {t.isActive ? "AKTIF" : "SUSPEND"}
                         </StatusBadge>
                       </td>
-                      <td className="sticky right-0 bg-white px-4 py-3.5 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
+                      <td className="whitespace-nowrap bg-white px-4 py-3.5 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                         <div className="inline-flex items-center gap-1">
                           <Button
                             size="sm"

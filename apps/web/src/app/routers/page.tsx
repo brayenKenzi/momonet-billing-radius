@@ -470,7 +470,7 @@ export default function RoutersPage() {
                     <th className="px-4 py-3 font-semibold">Script</th>
                     <th className="px-4 py-3 font-semibold">SNMP MikroTik</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="sticky right-0 z-10 bg-slate-50 px-4 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                    <th className="whitespace-nowrap bg-slate-50 px-4 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
                       Aksi
                     </th>
                   </tr>
@@ -546,7 +546,7 @@ export default function RoutersPage() {
                           </StatusBadge>
                         </button>
                       </td>
-                      <td className="sticky right-0 bg-white px-4 py-3.5 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
+                      <td className="whitespace-nowrap bg-white px-4 py-3.5 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                         <div className="inline-flex items-center gap-1">
                           <Button variant="secondary" size="sm" onClick={() => openEdit(r)} title="Edit">
                             <Pencil className="h-3.5 w-3.5" />

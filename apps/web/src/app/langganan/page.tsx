@@ -687,6 +687,9 @@ export default function LanggananPage() {
   const totalPages = Math.max(1, Math.ceil(processedRows.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pagedRows = processedRows.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const selectedSingle =
+    selectedIds.length === 1 ? rows.find((r) => r.id === selectedIds[0]) || null : null;
+
   const allOnPageSelected =
     pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(r.id));
 
@@ -1114,6 +1117,118 @@ export default function LanggananPage() {
             />
           ) : (
             <>
+              {/* Bar Aksi Cepat di Atas Tabel (Responsif Mobile, tanpa menutupi data) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span
+                    className={`inline-flex items-center rounded-lg px-2.5 py-1 font-semibold ${
+                      selectedIds.length > 0
+                        ? "bg-teal-600 text-white"
+                        : "bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                    }`}
+                  >
+                    {selectedIds.length > 0
+                      ? `${selectedIds.length} pelanggan dipilih`
+                      : "Centang pelanggan untuk edit / isolir / hapus cepat"}
+                  </span>
+                  {selectedSingle ? (
+                    <span className="truncate font-semibold text-slate-700 dark:text-slate-200">
+                      {selectedSingle.customer.name} ({selectedSingle.username})
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedSingle ? (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => openEdit(selectedSingle)}>
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={selectedSingle.status === "ISOLATED" ? "primary" : "danger"}
+                        onClick={() => handleIsolateToggle(selectedSingle)}
+                      >
+                        {selectedSingle.status === "ISOLATED" ? (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Buka Isolir
+                          </>
+                        ) : (
+                          <>
+                            <Ban className="h-3.5 w-3.5" /> Isolir
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handlePrintStickers([selectedSingle])}
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Print Stiker
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setStopTarget(selectedSingle);
+                          setStopReason("Berhenti atas permintaan");
+                        }}
+                      >
+                        <StopCircle className="h-3.5 w-3.5 text-amber-500" /> Stop
+                      </Button>
+                      <Button size="sm" variant="danger" onClick={() => setDeleteTarget(selectedSingle)}>
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus
+                      </Button>
+                    </>
+                  ) : selectedIds.length > 1 ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          handlePrintStickers(rows.filter((r) => selectedIds.includes(r.id)))
+                        }
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Print Stiker ({selectedIds.length})
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => executeBulkAction("ISOLIR_MANUAL")}
+                      >
+                        <Ban className="h-3.5 w-3.5" /> Isolir Manual ({selectedIds.length})
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => executeBulkAction("BUKA_ISOLIR")}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Buka Isolir ({selectedIds.length})
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          setBulkModal({
+                            action: "DELETE",
+                            title: `Hapus Permanen ${selectedIds.length} Pelanggan`,
+                            value: ""
+                          })
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedIds.length})
+                      </Button>
+                    </>
+                  ) : null}
+
+                  {selectedIds.length > 0 ? (
+                    <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>
+                      Batal Pilih
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
@@ -1311,7 +1426,7 @@ export default function LanggananPage() {
                           </button>
                         </th>
                       ))}
-                      <th className="sticky right-0 z-10 bg-slate-50 px-3 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                      <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
                         Aksi
                       </th>
                     </tr>
@@ -1450,7 +1565,7 @@ export default function LanggananPage() {
                           <td className="px-3 py-3">
                             <StatusBadge tone={statusTone(s.status)}>{s.status}</StatusBadge>
                           </td>
-                          <td className="sticky right-0 bg-white px-3 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
+                          <td className="whitespace-nowrap bg-white px-3 py-3 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                             <div className="inline-flex justify-end gap-1">
                               <Button
                                 size="sm"

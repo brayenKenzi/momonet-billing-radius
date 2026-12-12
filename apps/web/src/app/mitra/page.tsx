@@ -379,7 +379,7 @@ export default function MitraPage() {
                     <th className="px-3 py-3 font-semibold">Kode Unik</th>
                     <th className="px-3 py-3 font-semibold">Komisi</th>
                     <th className="px-3 py-3 font-semibold">Last Login</th>
-                    <th className="sticky right-0 z-10 bg-slate-50 px-3 py-3 text-right font-semibold shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
+                    <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
                       Aksi
                     </th>
                   </tr>
@@ -449,7 +449,7 @@ export default function MitraPage() {
                         <div>{m.lastLoginAt ? fmtDateTime(m.lastLoginAt) : "Belum login"}</div>
                         {m.lastLoginIp ? <div className="font-mono">{m.lastLoginIp}</div> : null}
                       </td>
-                      <td className="sticky right-0 bg-white px-3 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
+                      <td className="whitespace-nowrap bg-white px-3 py-3 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
                         <div className="inline-flex items-center gap-1">
                           <Button size="sm" variant="secondary" onClick={() => openEdit(m)} title="Edit Mitra">
                             <Pencil className="h-3.5 w-3.5" />
