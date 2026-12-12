@@ -36,6 +36,29 @@ export function getServiceRadiusGroupKey(profileId: string): string {
   return `SUB_${profileId}`;
 }
 
+export async function ensureIsolirRadiusGroup(): Promise<void> {
+  const pool = getRadiusPool();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM radgroupreply WHERE groupname = 'ISOLIR'");
+    await client.query(
+      `INSERT INTO radgroupreply (groupname, attribute, op, value)
+       VALUES
+         ('ISOLIR', 'Mikrotik-Group', ':=', 'ISOLIR'),
+         ('ISOLIR', 'Mikrotik-Address-List', ':=', 'ISOLIR'),
+         ('ISOLIR', 'Mikrotik-Rate-Limit', ':=', '512k/512k'),
+         ('ISOLIR', 'Framed-Pool', ':=', 'POOL_ISOLIR')`
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export async function syncRadiusRealms(realmsCsv: string, enabled: boolean): Promise<void> {
   const pool = getRadiusPool();
   const realms = enabled

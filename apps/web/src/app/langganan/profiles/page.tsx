@@ -112,7 +112,7 @@ export default function ProfilesPage() {
       serviceCategory: "PPP",
       tierType: "RUMAHAN",
       mediaType: "FIBER_OPTIC",
-      radiusGroup: rows[0]?.radiusGroup || "DEFAULT",
+      radiusGroup: rows[0]?.radiusGroup || "BILLING_ACTIVE",
       rateLimit: "1500k/2M 0/0 0/0 0/0 8 0/0",
       sharedUsers: "1",
       activeDays: "30",
@@ -476,7 +476,6 @@ export default function ProfilesPage() {
                 });
               }}
               required
-              disabled={!!editId}
             />
             <Input
               label="Mikrotik Rate Limit (Kosong = ikut profile MikroTik)"

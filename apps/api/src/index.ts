@@ -12,6 +12,7 @@ import { masterPrisma, prisma, runWithTenantContext, runWithTenantDb } from "./l
 import { resolveHostStatus } from "./lib/tenant-host";
 import { decryptSecret } from "./lib/crypto";
 import {
+  ensureIsolirRadiusGroup,
   getServiceRadiusGroupKey,
   syncProfileToRadius,
   syncSubscriptionToRadius
@@ -29,6 +30,7 @@ declare module "fastify" {
 }
 
 async function syncRadiusForCurrentDatabase() {
+  await ensureIsolirRadiusGroup();
   const [svcProfiles, vcProfiles, subs] = await Promise.all([
     prisma.serviceProfile.findMany(),
     prisma.voucherProfile.findMany(),

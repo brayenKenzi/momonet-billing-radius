@@ -766,7 +766,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     const d = parsed.data;
     const tenantId = getEffectiveTenantId(request);
     const cleanName = d.name.trim();
-    const rawGroup = d.radiusGroup.trim() || cleanName;
+    const rawGroup = d.radiusGroup.trim() || "BILLING_ACTIVE";
     const normalizedGroup = rawGroup
       .toUpperCase()
       .replace(/[^A-Z0-9_-]+/g, "_")
