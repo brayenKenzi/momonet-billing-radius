@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = (process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id").replace(
+  const baseUrl = (process.env.PUBLIC_APP_URL || "https://billing.adtradius.my.id").replace(
     /\/+$/,
     ""
   );

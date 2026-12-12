@@ -432,7 +432,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
   app.get("/api/routers/static-routing-script", { preHandler: [requirePermission("router.script")] }, async (request) => {
     const q = (request.query || {}) as { gateway?: string };
-    let fallbackHost = "billing.brayenkenzi.my.id";
+    let fallbackHost = "billing.adtradius.my.id";
     try {
       fallbackHost = new URL(getTenantPublicUrl()).hostname;
     } catch {
@@ -564,7 +564,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     const radiusServerIp = process.env.RADIUS_PUBLIC_OR_VPN_IP || "10.10.10.7";
     const vpnServerIp = process.env.VPN_GATEWAY_IP || "172.31.192.1";
     const billingPublicUrl = getTenantPublicUrl();
-    let fallbackHost = "billing.brayenkenzi.my.id";
+    let fallbackHost = "billing.adtradius.my.id";
     try {
       fallbackHost = new URL(billingPublicUrl).hostname;
     } catch {

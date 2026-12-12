@@ -218,7 +218,7 @@ const DEMO_TABS = [
 const FAQS = [
   {
     q: "Apakah subdomain dan dashboard billing langsung aktif setelah saya membayar?",
-    a: "Ya. Sesaat setelah pembayaran via QRIS atau Virtual Account terkonfirmasi oleh gateway pembayaran, sistem secara otomatis membuat workspace terisolasi beserta alamat subdomain pilihan Anda (misalnya namaisp.brayenkenzi.my.id) dan mengirim detail login."
+    a: "Ya. Sesaat setelah pembayaran via QRIS atau Virtual Account terkonfirmasi oleh gateway pembayaran, sistem secara otomatis membuat workspace terisolasi beserta alamat subdomain pilihan Anda (misalnya namaisp.adtradius.my.id) dan mengirim detail login."
   },
   {
     q: "Apakah mendukung MikroTik RouterOS v6 maupun v7 tanpa IP Publik?",
@@ -252,7 +252,7 @@ export function SaasLandingPage({
   onHomeHref?: string;
 }) {
   const [config, setConfig] = useState<PublicConfig>({
-    baseDomain: "brayenkenzi.my.id",
+    baseDomain: "adtradius.my.id",
     plans: FALLBACK_PLANS,
     branding: {
       companyName: "Billing RADIUS Cloud",

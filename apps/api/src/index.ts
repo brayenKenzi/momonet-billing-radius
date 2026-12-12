@@ -124,7 +124,7 @@ async function bootstrap() {
             tenantId: hostTenant.id,
             tenantCode: hostTenant.code,
             tenantName: hostTenant.name,
-            domain: hostTenant.domain || `${hostTenant.code}.brayenkenzi.my.id`
+            domain: hostTenant.domain || `${hostTenant.code}.adtradius.my.id`
           },
           () => done()
         );

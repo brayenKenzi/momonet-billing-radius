@@ -93,7 +93,7 @@ export function getTenantPublicUrl(): string {
   if (ctx?.domain) {
     return `https://${ctx.domain.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}`;
   }
-  return (process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id").replace(/\/+$/, "");
+  return (process.env.PUBLIC_APP_URL || "https://billing.adtradius.my.id").replace(/\/+$/, "");
 }
 
 export function runWithTenantContext<T>(

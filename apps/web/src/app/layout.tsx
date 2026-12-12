@@ -13,7 +13,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 function resolveSiteUrl(): string {
-  const raw = process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id";
+  const raw = process.env.PUBLIC_APP_URL || "https://billing.adtradius.my.id";
   return raw.replace(/\/+$/, "");
 }
 

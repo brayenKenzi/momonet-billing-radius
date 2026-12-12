@@ -66,7 +66,7 @@ function DaftarContent() {
   const initialCycle = searchParams.get("cycle") === "YEARLY" ? "YEARLY" : "MONTHLY";
   const initialOrderCode = searchParams.get("order") || "";
 
-  const [baseDomain, setBaseDomain] = useState("brayenkenzi.my.id");
+  const [baseDomain, setBaseDomain] = useState("adtradius.my.id");
   const [plans, setPlans] = useState<PublicPlan[]>([]);
   const [channels, setChannels] = useState<PaymentChannel[]>([]);
 

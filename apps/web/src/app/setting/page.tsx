@@ -142,7 +142,7 @@ export default function SettingPage() {
         ...s,
         radiusRealms: s.radiusRealms ?? "",
         radiusStripRealm: s.radiusStripRealm ?? true,
-        saasBaseDomain: s.saasBaseDomain ?? "brayenkenzi.my.id"
+        saasBaseDomain: s.saasBaseDomain ?? "adtradius.my.id"
       });
       setApiKeys(ks);
       setRegions(regs);
@@ -531,22 +531,22 @@ export default function SettingPage() {
                           </h3>
                           <p className="text-xs text-slate-500 dark:text-slate-400">
                             Setiap site mendapatkan database billing terisolasi &amp; alamat subdomain otomatis
-                            (misal: <code>namaisp.{form.saasBaseDomain || "brayenkenzi.my.id"}</code>).
+                            (misal: <code>namaisp.{form.saasBaseDomain || "adtradius.my.id"}</code>).
                           </p>
                         </div>
                       </div>
 
                       <Input
                         label="Domain Induk Auto-Subdomain"
-                        placeholder="brayenkenzi.my.id"
-                        value={form.saasBaseDomain || "brayenkenzi.my.id"}
+                        placeholder="adtradius.my.id"
+                        value={form.saasBaseDomain || "adtradius.my.id"}
                         onChange={(e) => setForm({ ...form, saasBaseDomain: e.target.value })}
                       />
 
                       <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
                         <strong>Setup Cloudflare Wildcard (Cukup 1x):</strong> Pada Cloudflare Zero Trust Tunnel
                         tambahkan Public Hostname wildcard{" "}
-                        <code>*.{form.saasBaseDomain || "brayenkenzi.my.id"}</code> mengarah ke{" "}
+                        <code>*.{form.saasBaseDomain || "adtradius.my.id"}</code> mengarah ke{" "}
                         <code>http://127.0.0.1:4100</code>. Setelah itu setiap subdomain baru langsung aktif
                         otomatis tanpa konfigurasi ulang server atau tunnel.
                       </div>
@@ -588,7 +588,7 @@ export default function SettingPage() {
                               .trim()
                               .toLowerCase()
                               .replace(/[^a-z0-9-]+/g, "-")}
-                            .{form.saasBaseDomain || "brayenkenzi.my.id"}
+                            .{form.saasBaseDomain || "adtradius.my.id"}
                           </code>
                         </div>
                         <Button type="button" onClick={handleCreateSite} disabled={siteBusy}>
@@ -614,8 +614,8 @@ export default function SettingPage() {
                                 const displayDomain =
                                   site.domain ||
                                   (site.id === "default"
-                                    ? `billing.${form.saasBaseDomain || "brayenkenzi.my.id"}`
-                                    : `${site.code}.${form.saasBaseDomain || "brayenkenzi.my.id"}`);
+                                    ? `billing.${form.saasBaseDomain || "adtradius.my.id"}`
+                                    : `${site.code}.${form.saasBaseDomain || "adtradius.my.id"}`);
                                 return (
                                   <tr key={site.id}>
                                     <td className="px-3 py-2.5 font-semibold text-slate-900 dark:text-slate-100">

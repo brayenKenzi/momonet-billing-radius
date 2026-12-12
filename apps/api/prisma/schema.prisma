@@ -519,7 +519,7 @@ model SystemSetting {
   adminWhitelistIp        String?
   radiusRealms            String   @default("")
   radiusStripRealm        Boolean  @default(true)
-  saasBaseDomain          String   @default("brayenkenzi.my.id")
+  saasBaseDomain          String   @default("adtradius.my.id")
   updatedAt               DateTime @updatedAt
 }
 

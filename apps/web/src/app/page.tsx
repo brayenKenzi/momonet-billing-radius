@@ -9,7 +9,11 @@ export default async function RootPage() {
   const rawHost = hdrs.get("x-forwarded-host") || hdrs.get("host") || "";
   const cleanHost = rawHost.split(",")[0].trim().toLowerCase().replace(/:\d+$/, "");
 
-  if (cleanHost.startsWith("radius.")) {
+  if (
+    cleanHost === "adtradius.my.id" ||
+    cleanHost === "www.adtradius.my.id" ||
+    cleanHost.startsWith("radius.")
+  ) {
     return <SaasLandingPage onHomeHref="/" />;
   }
 

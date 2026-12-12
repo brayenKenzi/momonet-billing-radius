@@ -440,7 +440,7 @@ export async function migrateLegacyTenantToDedicatedDb(tenantId: string): Promis
     dbName,
     code: tenant.code,
     name: legacySetting?.companyName || tenant.name,
-    domain: tenant.domain || `${tenant.code}.brayenkenzi.my.id`,
+    domain: tenant.domain || `${tenant.code}.adtradius.my.id`,
     ownerName: tenant.ownerName,
     ownerPhone: tenant.ownerPhone || legacySetting?.csWhatsapp,
     planName: tenant.planName,

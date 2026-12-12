@@ -813,7 +813,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     }
 
     const defaultSetting = await masterPrisma.systemSetting.findUnique({ where: { id: "default" } });
-    const baseDomain = (defaultSetting?.saasBaseDomain || "brayenkenzi.my.id")
+    const baseDomain = (defaultSetting?.saasBaseDomain || "adtradius.my.id")
       .trim()
       .toLowerCase()
       .replace(/^https?:\/\//, "")

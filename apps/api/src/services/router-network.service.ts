@@ -258,12 +258,12 @@ export function generateMikrotikRouterScript(params: {
 
   const plan = computeRouterIpPlan(params.activeCidr || "10.200.192.1/20");
   const radiusServerIp = isExternal ? params.vpnServerIp || "172.31.192.1" : params.radiusServerIp;
-  const vpnHost = params.vpnHost || process.env.VPN_PUBLIC_HOST || "billing.brayenkenzi.my.id";
-  const billingUrl = (params.billingPublicUrl || process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id").replace(
+  const vpnHost = params.vpnHost || process.env.VPN_PUBLIC_HOST || "billing.adtradius.my.id";
+  const billingUrl = (params.billingPublicUrl || process.env.PUBLIC_APP_URL || "https://billing.adtradius.my.id").replace(
     /\/+$/,
     ""
   );
-  let billingHost = "billing.brayenkenzi.my.id";
+  let billingHost = "billing.adtradius.my.id";
   try {
     billingHost = new URL(billingUrl).hostname;
   } catch {
@@ -430,10 +430,10 @@ export function generateMikrotikRouterScript(params: {
 
 export function generateStaticRoutingScript(
   gatewayIp = "192.168.1.1",
-  vpnHost = "billing.brayenkenzi.my.id"
+  vpnHost = "billing.adtradius.my.id"
 ): string {
   const gw = gatewayIp.trim() || "192.168.1.1";
-  const host = vpnHost.trim() || "billing.brayenkenzi.my.id";
+  const host = vpnHost.trim() || "billing.adtradius.my.id";
   return [
     `# STATIC ROUTING VPN UNTUK ROUTER LOAD BALANCE / MULTI-GATEWAY`,
     `/ip dns set allow-remote-requests=yes`,

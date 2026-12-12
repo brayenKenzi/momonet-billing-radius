@@ -152,7 +152,7 @@ export function computeSaasOrderAmount(plan: SaasPlan, billingCycle: string): nu
 
 export async function getSaasBaseDomain(): Promise<string> {
   const sys = await masterPrisma.systemSetting.findUnique({ where: { id: "default" } });
-  return (sys?.saasBaseDomain || "brayenkenzi.my.id")
+  return (sys?.saasBaseDomain || "adtradius.my.id")
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, "")
