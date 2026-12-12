@@ -9,7 +9,7 @@ import { registerPortalTicketFtthRoutes } from "./routes/portal-ticket-ftth.rout
 import { registerNetworkAutomationRoutes } from "./routes/network-automation.routes";
 import { registerSaasRoutes } from "./routes/saas.routes";
 import { masterPrisma, prisma, runWithTenantContext, runWithTenantDb } from "./lib/db";
-import { resolveTenantByHost } from "./lib/tenant-host";
+import { resolveHostStatus } from "./lib/tenant-host";
 import { decryptSecret } from "./lib/crypto";
 import {
   getServiceRadiusGroupKey,
@@ -98,16 +98,30 @@ async function bootstrap() {
     }
   });
 
-  // Database-per-Tenant routing: ikat setiap request subdomain klien ke database khusus miliknya
+  // Database-per-Tenant routing: ikat subdomain klien ke DB khusus, tolak subdomain tak terdaftar (404)
   app.addHook("onRequest", (request, reply, done) => {
-    resolveTenantByHost(request)
-      .then((hostTenant) => {
-        if (!hostTenant || !hostTenant.dbName) {
+    const url = request.url || "";
+    if (url.startsWith("/api/health") || url.startsWith("/api/public/host-check")) {
+      done();
+      return;
+    }
+
+    resolveHostStatus(request)
+      .then((status) => {
+        if (status.kind === "unknown") {
+          reply.code(404).send({
+            error: "Site tidak ditemukan",
+            code: "TENANT_NOT_FOUND",
+            host: status.host
+          });
+          return;
+        }
+        if (status.kind === "master" || !status.tenant.dbName) {
           done();
           return;
         }
-        const url = request.url || "";
-        const isPublicSafe = url.startsWith("/api/health") || url.startsWith("/api/public/");
+        const hostTenant = status.tenant;
+        const isPublicSafe = url.startsWith("/api/public/");
         if (!isPublicSafe) {
           if (!hostTenant.isActive) {
             reply.code(403).send({ error: `Akun Site "${hostTenant.name}" sedang dinonaktifkan` });
@@ -120,7 +134,7 @@ async function bootstrap() {
         }
         runWithTenantContext(
           {
-            dbName: hostTenant.dbName,
+            dbName: hostTenant.dbName!,
             tenantId: hostTenant.id,
             tenantCode: hostTenant.code,
             tenantName: hostTenant.name,

@@ -4,7 +4,7 @@ import { ALL_PERMISSIONS, waConfigSchema, waSendSchema } from "@momonet/shared";
 import { getCurrentTenantContext, getTenantPrisma, isMasterContext, masterPrisma, prisma } from "../lib/db";
 import { encryptSecret, hashPassword } from "../lib/crypto";
 import { getEffectiveTenantId, requireAuth, requirePermission, requireSuperAdmin } from "../lib/auth";
-import { invalidateTenantHostCache } from "../lib/tenant-host";
+import { invalidateTenantHostCache, resolveHostStatus } from "../lib/tenant-host";
 import { syncRadiusRealms } from "../services/radius-sync.service";
 import { createAndInitializeTenantDatabase, dropTenantDatabase } from "../services/tenant-db.service";
 import { createRateLimiter } from "../lib/rate-limit";
@@ -148,6 +148,17 @@ export async function syncAllActiveRadiusRealms(): Promise<void> {
 }
 
 export async function registerSystemRoutes(app: FastifyInstance) {
+  app.get("/api/public/host-check", async (request, reply) => {
+    const status = await resolveHostStatus(request);
+    reply
+      .header("Vary", "Host, X-Forwarded-Host")
+      .header("Cache-Control", "no-store");
+    if (status.kind === "unknown") {
+      return reply.code(404).send({ exists: false, kind: "unknown", host: status.host });
+    }
+    return { exists: true, kind: status.kind };
+  });
+
   // Public Branding (Nama & Logo ISP untuk Halaman Login & Portal per subdomain)
   app.get("/api/public/branding", async (_request, reply) => {
     const ctx = getCurrentTenantContext();
