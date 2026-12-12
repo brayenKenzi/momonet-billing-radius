@@ -82,6 +82,95 @@ export function computeExtendedIsolateDate(params: {
   });
 }
 
+export interface PlanChangeProrataResult {
+  changeType: "UPGRADE" | "DOWNGRADE" | "SAME_PRICE";
+  oldPrice: number;
+  newPrice: number;
+  priceDiff: number;
+  cycleStart: Date;
+  cycleEnd: Date;
+  totalDays: number;
+  usedDays: number;
+  remainingDays: number;
+  oldRemainingValue: number;
+  newRemainingValue: number;
+  prorataSubtotal: number; // positif = tagihan selisih upgrade, negatif = kredit downgrade
+  ppnAmount: number;
+  prorataTotal: number;
+}
+
+export function computePlanChangeProrata(params: {
+  oldPrice: number;
+  newPrice: number;
+  oldActiveDays: number;
+  cycle: BillingCycle;
+  activeDate?: Date | null;
+  isolateDate?: Date | null;
+  applyPpn: boolean;
+  ppnRate: number;
+  now?: Date;
+}): PlanChangeProrataResult {
+  const now = params.now || new Date();
+  const safeActiveDays = Math.max(1, params.oldActiveDays || 30);
+  const cycleEnd = params.isolateDate
+    ? new Date(params.isolateDate)
+    : new Date(now.getTime() + safeActiveDays * 86400000);
+
+  let cycleStart = params.activeDate
+    ? new Date(params.activeDate)
+    : new Date(cycleEnd.getTime() - safeActiveDays * 86400000);
+
+  // Jika activeDate adalah tanggal registrasi berbulan-bulan lalu, mundurkan 1 siklus dari cycleEnd
+  if (cycleEnd.getTime() - cycleStart.getTime() > 45 * 86400000 || cycleStart >= cycleEnd) {
+    if (params.cycle === "SIKLUS_TETAP" || params.cycle === "SIKLUS_BULAN") {
+      const prev = new Date(cycleEnd);
+      prev.setMonth(prev.getMonth() - 1);
+      cycleStart = prev;
+    } else {
+      cycleStart = new Date(cycleEnd.getTime() - safeActiveDays * 86400000);
+    }
+  }
+
+  const totalDays = Math.max(1, Math.round((cycleEnd.getTime() - cycleStart.getTime()) / 86400000));
+  const remainingDays = Math.max(
+    0,
+    Math.min(totalDays, Math.ceil((cycleEnd.getTime() - now.getTime()) / 86400000))
+  );
+  const usedDays = Math.max(0, totalDays - remainingDays);
+
+  const oldRemainingValue = Math.round((params.oldPrice / totalDays) * remainingDays);
+  const newRemainingValue = Math.round((params.newPrice / totalDays) * remainingDays);
+  const prorataSubtotal = newRemainingValue - oldRemainingValue;
+
+  const changeType: PlanChangeProrataResult["changeType"] =
+    params.newPrice > params.oldPrice
+      ? "UPGRADE"
+      : params.newPrice < params.oldPrice
+        ? "DOWNGRADE"
+        : "SAME_PRICE";
+
+  const ppnAmount =
+    prorataSubtotal > 0 ? calculatePpnAmount(prorataSubtotal, params.applyPpn, params.ppnRate) : 0;
+  const prorataTotal = prorataSubtotal > 0 ? prorataSubtotal + ppnAmount : prorataSubtotal;
+
+  return {
+    changeType,
+    oldPrice: params.oldPrice,
+    newPrice: params.newPrice,
+    priceDiff: params.newPrice - params.oldPrice,
+    cycleStart,
+    cycleEnd,
+    totalDays,
+    usedDays,
+    remainingDays,
+    oldRemainingValue,
+    newRemainingValue,
+    prorataSubtotal,
+    ppnAmount,
+    prorataTotal
+  };
+}
+
 export function generateInvoiceNumber(seqDate = new Date()): string {
   const y = seqDate.getFullYear();
   const m = String(seqDate.getMonth() + 1).padStart(2, "0");

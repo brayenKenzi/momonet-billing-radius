@@ -106,6 +106,30 @@ interface BillingSettingPayload {
   autoDeductMitraOneTime: boolean;
 }
 
+interface PlanChangePreviewPayload {
+  oldProfile: { id: string; name: string; price: number; rateLimit: string };
+  newProfile: { id: string; name: string; price: number; rateLimit: string };
+  hasOpenInvoice: boolean;
+  openInvoice: { id: string; invoiceNumber: string; totalAmount: number; dueDate: string } | null;
+  ppnRate: number;
+  prorata: {
+    changeType: "UPGRADE" | "DOWNGRADE" | "SAME_PRICE";
+    oldPrice: number;
+    newPrice: number;
+    priceDiff: number;
+    cycleStart: string;
+    cycleEnd: string;
+    totalDays: number;
+    usedDays: number;
+    remainingDays: number;
+    oldRemainingValue: number;
+    newRemainingValue: number;
+    prorataSubtotal: number;
+    ppnAmount: number;
+    prorataTotal: number;
+  };
+}
+
 type BulkActionType =
   | "SET_ACTIVE"
   | "SET_INACTIVE"
@@ -204,6 +228,12 @@ export default function LanggananPage() {
   // Modals
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const [originalProfileId, setOriginalProfileId] = useState<string | null>(null);
+  const [planChangeMode, setPlanChangeMode] = useState<"PRORATA_NOW" | "NEXT_CYCLE_ONLY" | "FULL_NEW_INVOICE">("PRORATA_NOW");
+  const [sendCoaOnProfileChange, setSendCoaOnProfileChange] = useState(true);
+  const [sendWaOnProfileChange, setSendWaOnProfileChange] = useState(true);
+  const [planPreview, setPlanPreview] = useState<PlanChangePreviewPayload | null>(null);
+  const [planPreviewLoading, setPlanPreviewLoading] = useState(false);
   const [showFormPass, setShowFormPass] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -367,6 +397,11 @@ export default function LanggananPage() {
 
   const openAdd = () => {
     setEditId(null);
+    setOriginalProfileId(null);
+    setPlanChangeMode("PRORATA_NOW");
+    setSendCoaOnProfileChange(true);
+    setSendWaOnProfileChange(true);
+    setPlanPreview(null);
     setShowFormPass(true);
     setForm({
       customerName: "",
@@ -397,6 +432,11 @@ export default function LanggananPage() {
 
   const openEdit = async (s: SubRow) => {
     setEditId(s.id);
+    setOriginalProfileId(s.profile.id);
+    setPlanChangeMode("PRORATA_NOW");
+    setSendCoaOnProfileChange(true);
+    setSendWaOnProfileChange(true);
+    setPlanPreview(null);
     setShowFormPass(true);
     setForm({
       customerName: s.customer.name,
@@ -432,13 +472,46 @@ export default function LanggananPage() {
     }
   };
 
+  useEffect(() => {
+    if (!formOpen || !editId || !originalProfileId || !form.profileId || form.profileId === originalProfileId) {
+      setPlanPreview(null);
+      return;
+    }
+    let active = true;
+    setPlanPreviewLoading(true);
+    apiFetch<PlanChangePreviewPayload>(
+      `/api/subscriptions/${editId}/plan-change-preview?profileId=${encodeURIComponent(form.profileId)}&applyPpn=${form.applyPpn ? "true" : "false"}`
+    )
+      .then((res) => {
+        if (active) setPlanPreview(res);
+      })
+      .catch(() => {
+        if (active) setPlanPreview(null);
+      })
+      .finally(() => {
+        if (active) setPlanPreviewLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [formOpen, editId, originalProfileId, form.profileId, form.applyPpn]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
     const parsedCode = Number(form.uniqueCode || 0);
+    const isPlanChanged = Boolean(editId && originalProfileId && form.profileId !== originalProfileId);
     try {
       if (editId) {
-        await apiFetch(`/api/subscriptions/${editId}`, {
+        const res = await apiFetch<{
+          planChangeSummary?: {
+            changeType: "UPGRADE" | "DOWNGRADE" | "SAME_PRICE";
+            createdInvoice?: { invoiceNumber: string; totalAmount: number } | null;
+            walletCredited?: number;
+            invoiceDiscounted?: { invoiceNumber: string; discountAdded: number } | null;
+            coaSent?: boolean;
+          } | null;
+        }>(`/api/subscriptions/${editId}`, {
           method: "PUT",
           body: JSON.stringify({
             customerName: form.customerName,
@@ -460,12 +533,43 @@ export default function LanggananPage() {
             activeDate: form.activeDate,
             uniqueCode: parsedCode > 0 ? parsedCode : null,
             applyPpn: form.applyPpn,
-            note: form.note || null
+            note: form.note || null,
+            ...(isPlanChanged
+              ? {
+                  planChangeMode,
+                  sendCoaOnProfileChange,
+                  sendWaOnProfileChange
+                }
+              : {})
           })
         });
+        const pcs = res?.planChangeSummary;
+        let msg = "Data langganan, username, & password diperbarui ke sistem autentikasi.";
+        if (pcs) {
+          const notes: string[] = [
+            pcs.changeType === "UPGRADE"
+              ? "Upgrade paket berhasil."
+              : pcs.changeType === "DOWNGRADE"
+                ? "Downgrade paket berhasil."
+                : "Perubahan paket berhasil."
+          ];
+          if (pcs.createdInvoice) {
+            notes.push(`Invoice prorata ${pcs.createdInvoice.invoiceNumber} (${fmtRp(pcs.createdInvoice.totalAmount)}) diterbitkan.`);
+          }
+          if (pcs.invoiceDiscounted) {
+            notes.push(`Diskon ${fmtRp(pcs.invoiceDiscounted.discountAdded)} diterapkan ke ${pcs.invoiceDiscounted.invoiceNumber}.`);
+          }
+          if (pcs.walletCredited && pcs.walletCredited > 0) {
+            notes.push(`Kredit ${fmtRp(pcs.walletCredited)} masuk ke saldo dompet pelanggan.`);
+          }
+          if (pcs.coaSent) {
+            notes.push("CoA Disconnect dikirim agar bandwidth baru langsung aktif.");
+          }
+          msg = notes.join(" ");
+        }
         setNotice({
           type: "success",
-          message: "Data langganan, username, & password diperbarui ke sistem autentikasi."
+          message: msg
         });
       } else {
         await apiFetch("/api/subscriptions", {
@@ -1818,6 +1922,117 @@ export default function LanggananPage() {
                 <option value="HOTSPOT">Hotspot</option>
               </Select>
             </div>
+
+            {editId && originalProfileId && form.profileId !== originalProfileId ? (
+              <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/60 p-4 text-xs dark:border-teal-800/70 dark:bg-teal-950/30">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
+                    <span>Simulasi Upgrade / Downgrade Paket (Prorata Pertengahan Bulan)</span>
+                  </div>
+                  {planPreview ? (
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        planPreview.prorata.changeType === "UPGRADE"
+                          ? "bg-emerald-600 text-white"
+                          : planPreview.prorata.changeType === "DOWNGRADE"
+                            ? "bg-amber-600 text-white"
+                            : "bg-slate-600 text-white"
+                      }`}
+                    >
+                      {planPreview.prorata.changeType === "UPGRADE"
+                        ? "UPGRADE PAKET"
+                        : planPreview.prorata.changeType === "DOWNGRADE"
+                          ? "DOWNGRADE PAKET"
+                          : "GANTI PAKET (HARGA SAMA)"}
+                    </span>
+                  ) : null}
+                </div>
+
+                {planPreviewLoading ? (
+                  <p className="text-slate-500">Menghitung estimasi prorata...</p>
+                ) : planPreview ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
+                      <div>
+                        <div className="text-[11px] text-slate-500">Paket Lama → Baru</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {planPreview.oldProfile.name} ({fmtRp(planPreview.oldProfile.price)}) →{" "}
+                          {planPreview.newProfile.name} ({fmtRp(planPreview.newProfile.price)})
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Sisa Masa Aktif Siklus</div>
+                        <div className="tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                          {planPreview.prorata.remainingDays} / {planPreview.prorata.totalDays} hari
+                          <span className="ml-1 font-normal text-slate-500">
+                            (s/d {fmtDate(planPreview.prorata.cycleEnd)})
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Nilai Sisa Lama vs Baru</div>
+                        <div className="tabular-nums font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {fmtRp(planPreview.prorata.oldRemainingValue)} → {fmtRp(planPreview.prorata.newRemainingValue)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {planPreview.prorata.changeType === "UPGRADE" && planPreview.prorata.prorataSubtotal > 0 ? (
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+                        Selisih Prorata Upgrade: <strong className="tabular-nums">+{fmtRp(planPreview.prorata.prorataSubtotal)}</strong>
+                        {planPreview.prorata.ppnAmount > 0 ? (
+                          <span> + PPN ({planPreview.ppnRate}%): <strong>{fmtRp(planPreview.prorata.ppnAmount)}</strong></span>
+                        ) : null}
+                        {" "}→ Total Tagihan Prorata: <strong className="tabular-nums">{fmtRp(planPreview.prorata.prorataTotal)}</strong>
+                      </div>
+                    ) : planPreview.prorata.changeType === "DOWNGRADE" && planPreview.prorata.prorataSubtotal < 0 ? (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                        Kredit Prorata Downgrade: <strong className="tabular-nums">{fmtRp(Math.abs(planPreview.prorata.prorataSubtotal))}</strong>{" "}
+                        {planPreview.openInvoice
+                          ? `(otomatis memotong tagihan UNPAID ${planPreview.openInvoice.invoiceNumber})`
+                          : "(otomatis masuk ke Saldo Dompet Pelanggan)"}
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                        Tidak ada selisih tagihan prorata untuk sisa masa aktif saat ini.
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                  <Select
+                    label="Mode Penagihan Perubahan Paket"
+                    value={planChangeMode}
+                    onChange={(e) =>
+                      setPlanChangeMode(e.target.value as "PRORATA_NOW" | "NEXT_CYCLE_ONLY" | "FULL_NEW_INVOICE")
+                    }
+                  >
+                    <option value="PRORATA_NOW">Hitung Prorata Pertengahan Bulan (Rekomendasi)</option>
+                    <option value="NEXT_CYCLE_ONLY">Berlaku Siklus Berikutnya (Tanpa Invoice Sekarang)</option>
+                    <option value="FULL_NEW_INVOICE">Tagihan Penuh Paket Baru &amp; Reset Masa Aktif</option>
+                  </Select>
+                  <div className="flex flex-col justify-center gap-2 pt-2">
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={sendCoaOnProfileChange}
+                        onChange={(e) => setSendCoaOnProfileChange(e.target.checked)}
+                      />
+                      Disconnect CoA MikroTik sekarang agar speed baru langsung aktif
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={sendWaOnProfileChange}
+                        onChange={(e) => setSendWaOnProfileChange(e.target.checked)}
+                      />
+                      Kirim notifikasi WhatsApp perubahan paket ke pelanggan
+                    </label>
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex items-end gap-2">

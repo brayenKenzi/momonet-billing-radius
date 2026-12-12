@@ -3,7 +3,8 @@ import {
   calculatePpnAmount,
   calculateProrataAmount,
   computeExtendedIsolateDate,
-  computeNextIsolateDate
+  computeNextIsolateDate,
+  computePlanChangeProrata
 } from "../services/billing.service";
 
 describe("billing calculations", () => {
@@ -63,5 +64,73 @@ describe("billing calculations", () => {
       setting: { suspendedExtensionMode: "FROM_ISOLATE_DATE", monthlyIsolateDay: 20 }
     });
     expect(fromIsolate.getDate()).toBe(1);
+  });
+
+  it("computes mid-month upgrade, downgrade, same-price, and expired prorata", () => {
+    const cycleStart = new Date(2026, 11, 1);
+    const cycleEnd = new Date(2026, 11, 31); // 30 days
+    const midMonth = new Date(2026, 11, 16); // 15 remaining days
+
+    const upgrade = computePlanChangeProrata({
+      oldPrice: 150000,
+      newPrice: 250000,
+      oldActiveDays: 30,
+      cycle: "SIKLUS_TETAP",
+      activeDate: cycleStart,
+      isolateDate: cycleEnd,
+      applyPpn: true,
+      ppnRate: 11,
+      now: midMonth
+    });
+    expect(upgrade.changeType).toBe("UPGRADE");
+    expect(upgrade.totalDays).toBe(30);
+    expect(upgrade.remainingDays).toBe(15);
+    expect(upgrade.prorataSubtotal).toBe(50000);
+    expect(upgrade.ppnAmount).toBe(5500);
+    expect(upgrade.prorataTotal).toBe(55500);
+
+    const downgrade = computePlanChangeProrata({
+      oldPrice: 250000,
+      newPrice: 150000,
+      oldActiveDays: 30,
+      cycle: "SIKLUS_TETAP",
+      activeDate: cycleStart,
+      isolateDate: cycleEnd,
+      applyPpn: true,
+      ppnRate: 11,
+      now: midMonth
+    });
+    expect(downgrade.changeType).toBe("DOWNGRADE");
+    expect(downgrade.prorataSubtotal).toBe(-50000);
+    expect(downgrade.ppnAmount).toBe(0);
+    expect(downgrade.prorataTotal).toBe(-50000);
+
+    const samePrice = computePlanChangeProrata({
+      oldPrice: 150000,
+      newPrice: 150000,
+      oldActiveDays: 30,
+      cycle: "SIKLUS_TETAP",
+      activeDate: cycleStart,
+      isolateDate: cycleEnd,
+      applyPpn: false,
+      ppnRate: 11,
+      now: midMonth
+    });
+    expect(samePrice.changeType).toBe("SAME_PRICE");
+    expect(samePrice.prorataTotal).toBe(0);
+
+    const expired = computePlanChangeProrata({
+      oldPrice: 150000,
+      newPrice: 250000,
+      oldActiveDays: 30,
+      cycle: "SIKLUS_TETAP",
+      activeDate: cycleStart,
+      isolateDate: cycleEnd,
+      applyPpn: true,
+      ppnRate: 11,
+      now: new Date(2027, 0, 2)
+    });
+    expect(expired.remainingDays).toBe(0);
+    expect(expired.prorataTotal).toBe(0);
   });
 });

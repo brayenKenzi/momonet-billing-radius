@@ -1,5 +1,5 @@
 import { FastifyInstance } from "fastify";
-import { changePasswordSchema, loginSchema, nasDeviceSchema, serviceProfileSchema, createSubscriptionSchema, billingSettingSchema } from "@momonet/shared";
+import { changePasswordSchema, formatRupiah, loginSchema, nasDeviceSchema, serviceProfileSchema, createSubscriptionSchema, billingSettingSchema } from "@momonet/shared";
 import { getCurrentTenantContext, getRadiusPool, getRedis, getTenantPublicUrl, isMasterContext, prisma } from "../lib/db";
 import { decryptSecret, encryptSecret, hashPassword, hashToken, signJwt, verifyPassword } from "../lib/crypto";
 import { getEffectiveTenantId, requireAuth, requirePermission } from "../lib/auth";
@@ -21,12 +21,13 @@ import {
   calculatePpnAmount,
   calculateProrataAmount,
   computeNextIsolateDate,
+  computePlanChangeProrata,
   generateInvoiceNumber,
   isolateSubscription,
   unisolateSubscription
 } from "../services/billing.service";
 import { enqueueCoaDisconnect } from "../lib/queues";
-import { buildRegistrationVariables, queueTriggerNotification } from "../services/fonnte.service";
+import { buildRegistrationVariables, createAndEnqueueWaLog, queueTriggerNotification } from "../services/fonnte.service";
 import {
   allocateNextActiveCidr,
   allocateNextVpnIp,
@@ -1443,6 +1444,72 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     return updated;
   });
 
+  app.get("/api/subscriptions/:id/plan-change-preview", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const q = (request.query || {}) as { profileId?: string; applyPpn?: string };
+    if (!q.profileId) {
+      return reply.code(400).send({ error: "profileId tujuan wajib diisi" });
+    }
+
+    const [existing, newProfile, billingSetting] = await Promise.all([
+      prisma.subscription.findUnique({
+        where: { id },
+        include: {
+          profile: true,
+          invoices: {
+            where: { status: { in: ["UNPAID", "SUSPENDED"] } },
+            orderBy: { dueDate: "asc" },
+            take: 1
+          }
+        }
+      }),
+      prisma.serviceProfile.findUnique({ where: { id: q.profileId } }),
+      prisma.billingSetting.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } })
+    ]);
+
+    if (!existing) return reply.code(404).send({ error: "Langganan tidak ditemukan" });
+    if (!newProfile) return reply.code(404).send({ error: "Profile paket tujuan tidak ditemukan" });
+
+    const usePpn = q.applyPpn !== undefined ? q.applyPpn === "true" : existing.applyPpn;
+    const prorata = computePlanChangeProrata({
+      oldPrice: existing.profile.price,
+      newPrice: newProfile.price,
+      oldActiveDays: existing.profile.activeDays,
+      cycle: existing.billingCycle,
+      activeDate: existing.activeDate,
+      isolateDate: existing.isolateDate,
+      applyPpn: usePpn,
+      ppnRate: billingSetting.ppnRate
+    });
+    const openInv = existing.invoices[0] || null;
+
+    return {
+      oldProfile: {
+        id: existing.profile.id,
+        name: existing.profile.name,
+        price: existing.profile.price,
+        rateLimit: existing.profile.rateLimit
+      },
+      newProfile: {
+        id: newProfile.id,
+        name: newProfile.name,
+        price: newProfile.price,
+        rateLimit: newProfile.rateLimit
+      },
+      hasOpenInvoice: Boolean(openInv),
+      openInvoice: openInv
+        ? {
+            id: openInv.id,
+            invoiceNumber: openInv.invoiceNumber,
+            totalAmount: openInv.totalAmount,
+            dueDate: openInv.dueDate
+          }
+        : null,
+      ppnRate: billingSetting.ppnRate,
+      prorata
+    };
+  });
+
   app.put("/api/subscriptions/:id", { preHandler: [requirePermission("langganan.update")] }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const b = (request.body || {}) as {
@@ -1467,13 +1534,26 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       activeDate?: string;
       status?: "ACTIVE" | "ISOLATED" | "SUSPENDED" | "TERMINATED";
       note?: string | null;
+      planChangeMode?: "PRORATA_NOW" | "NEXT_CYCLE_ONLY" | "FULL_NEW_INVOICE";
+      sendCoaOnProfileChange?: boolean;
+      sendWaOnProfileChange?: boolean;
     };
 
     const existing = await prisma.subscription.findUnique({
       where: { id },
-      include: { customer: true, profile: true }
+      include: { customer: true, profile: true, nas: true }
     });
     if (!existing) return reply.code(404).send({ error: "Langganan tidak ditemukan" });
+
+    const isProfileChanged = Boolean(b.profileId && b.profileId !== existing.profileId);
+    let newProfile = existing.profile;
+    if (isProfileChanged && b.profileId) {
+      const targetProfile = await prisma.serviceProfile.findUnique({ where: { id: b.profileId } });
+      if (!targetProfile) {
+        return reply.code(404).send({ error: "Profile paket tujuan tidak ditemukan" });
+      }
+      newProfile = targetProfile;
+    }
 
     if (b.customerName || b.phone || b.installAddress || b.coordinates !== undefined) {
       await prisma.customer.update({
@@ -1484,6 +1564,40 @@ export async function registerCoreRoutes(app: FastifyInstance) {
           ...(b.installAddress ? { address: b.installAddress } : {}),
           ...(b.coordinates !== undefined ? { coordinates: b.coordinates || null } : {})
         }
+      });
+    }
+
+    const now = new Date();
+    const billingSetting = isProfileChanged
+      ? await prisma.billingSetting.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } })
+      : null;
+
+    const effectiveApplyPpn = b.applyPpn !== undefined ? b.applyPpn : existing.applyPpn;
+    const effectiveCycle = b.billingCycle ?? existing.billingCycle;
+    const planChangeMode = b.planChangeMode || "PRORATA_NOW";
+
+    let nextIsolateDateUpdate: Date | undefined;
+    const prorataResult =
+      isProfileChanged && billingSetting
+        ? computePlanChangeProrata({
+            oldPrice: existing.profile.price,
+            newPrice: newProfile.price,
+            oldActiveDays: existing.profile.activeDays,
+            cycle: effectiveCycle,
+            activeDate: b.activeDate ? new Date(b.activeDate) : existing.activeDate,
+            isolateDate: existing.isolateDate,
+            applyPpn: effectiveApplyPpn,
+            ppnRate: billingSetting.ppnRate,
+            now
+          })
+        : null;
+
+    if (isProfileChanged && billingSetting && planChangeMode === "FULL_NEW_INVOICE") {
+      nextIsolateDateUpdate = computeNextIsolateDate({
+        baseDate: now,
+        cycle: effectiveCycle,
+        activeDays: newProfile.activeDays,
+        monthlyIsolateDay: billingSetting.monthlyIsolateDay
       });
     }
 
@@ -1508,6 +1622,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         ...(b.applyPpn !== undefined ? { applyPpn: b.applyPpn } : {}),
         ...(b.uniqueCode !== undefined ? { uniqueCode: b.uniqueCode } : {}),
         ...(b.activeDate ? { activeDate: new Date(b.activeDate) } : {}),
+        ...(nextIsolateDateUpdate ? { isolateDate: nextIsolateDateUpdate } : {}),
         ...(b.status ? { status: b.status } : {}),
         ...(b.note !== undefined ? { note: b.note || null } : {})
       },
@@ -1527,7 +1642,200 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       addressList: updated.addressList
     });
 
-    return { ...updated, passwordEnc: undefined, passwordMasked: "•••••••••••" };
+    let planChangeSummary: {
+      changeType: "UPGRADE" | "DOWNGRADE" | "SAME_PRICE";
+      mode: string;
+      prorata: ReturnType<typeof computePlanChangeProrata>;
+      createdInvoice: { id: string; invoiceNumber: string; totalAmount: number } | null;
+      walletCredited: number;
+      invoiceDiscounted: { invoiceNumber: string; discountAdded: number } | null;
+      coaSent: boolean;
+    } | null = null;
+
+    if (isProfileChanged && prorataResult && billingSetting) {
+      let createdInvoice: { id: string; invoiceNumber: string; totalAmount: number } | null = null;
+      let walletCredited = 0;
+      let invoiceDiscounted: { invoiceNumber: string; discountAdded: number } | null = null;
+
+      if (planChangeMode === "PRORATA_NOW") {
+        if (prorataResult.changeType === "UPGRADE" && prorataResult.prorataSubtotal > 0) {
+          const dueDate =
+            existing.isolateDate && existing.isolateDate > now
+              ? existing.isolateDate
+              : new Date(now.getTime() + 3 * 86400000);
+          const inv = await prisma.invoice.create({
+            data: {
+              invoiceNumber: generateInvoiceNumber(now),
+              subscriptionId: updated.id,
+              periodStart: now,
+              periodEnd: prorataResult.cycleEnd,
+              dueDate,
+              subtotal: prorataResult.prorataSubtotal,
+              ppnAmount: prorataResult.ppnAmount,
+              totalAmount: prorataResult.prorataTotal,
+              status: "UNPAID",
+              note: `Prorata Upgrade Paket (${existing.profile.name} -> ${newProfile.name})`,
+              items: {
+                create: [
+                  {
+                    description: `Upgrade Paket ${existing.profile.name} → ${newProfile.name} (Prorata ${prorataResult.remainingDays}/${prorataResult.totalDays} hari)`,
+                    qty: 1,
+                    unitPrice: prorataResult.prorataSubtotal,
+                    total: prorataResult.prorataSubtotal
+                  }
+                ]
+              }
+            }
+          });
+          createdInvoice = { id: inv.id, invoiceNumber: inv.invoiceNumber, totalAmount: inv.totalAmount };
+        } else if (prorataResult.changeType === "DOWNGRADE" && prorataResult.prorataSubtotal < 0) {
+          let remainingCredit = Math.abs(prorataResult.prorataSubtotal);
+          const openInv = await prisma.invoice.findFirst({
+            where: { subscriptionId: updated.id, status: { in: ["UNPAID", "SUSPENDED"] } },
+            orderBy: { dueDate: "asc" }
+          });
+          if (openInv) {
+            const maxDiscountable = Math.max(0, openInv.subtotal - openInv.discount);
+            const discountApplied = Math.min(remainingCredit, maxDiscountable);
+            if (discountApplied > 0) {
+              const nextDiscount = openInv.discount + discountApplied;
+              const nextTotal = Math.max(
+                0,
+                openInv.subtotal - nextDiscount + openInv.ppnAmount + openInv.uniqueCode
+              );
+              await prisma.invoice.update({
+                where: { id: openInv.id },
+                data: {
+                  discount: nextDiscount,
+                  totalAmount: nextTotal,
+                  note: `${openInv.note ? `${openInv.note} | ` : ""}Kredit Prorata Downgrade (${existing.profile.name} -> ${newProfile.name})`
+                }
+              });
+              invoiceDiscounted = {
+                invoiceNumber: openInv.invoiceNumber,
+                discountAdded: discountApplied
+              };
+              remainingCredit -= discountApplied;
+            }
+          }
+
+          if (remainingCredit > 0) {
+            await prisma.$transaction(async (tx) => {
+              const cust = await tx.customer.findUniqueOrThrow({ where: { id: updated.customerId } });
+              const balanceBefore = cust.walletBalance;
+              const balanceAfter = balanceBefore + remainingCredit;
+              await tx.customer.update({
+                where: { id: cust.id },
+                data: { walletBalance: balanceAfter }
+              });
+              await tx.clientWalletLedger.create({
+                data: {
+                  customerId: cust.id,
+                  type: "DOWNGRADE_PRORATA",
+                  amount: remainingCredit,
+                  balanceBefore,
+                  balanceAfter,
+                  reference: updated.serviceNumber,
+                  description: `Kredit Prorata Downgrade ${existing.profile.name} -> ${newProfile.name} (${prorataResult.remainingDays}/${prorataResult.totalDays} hari)`
+                }
+              });
+            });
+            walletCredited = remainingCredit;
+          }
+        }
+      } else if (planChangeMode === "FULL_NEW_INVOICE") {
+        const subtotal = newProfile.price;
+        const ppnAmount = calculatePpnAmount(subtotal, effectiveApplyPpn, billingSetting.ppnRate);
+        const totalAmount = subtotal + ppnAmount;
+        const endDate = nextIsolateDateUpdate || new Date(now.getTime() + newProfile.activeDays * 86400000);
+        const inv = await prisma.invoice.create({
+          data: {
+            invoiceNumber: generateInvoiceNumber(now),
+            subscriptionId: updated.id,
+            periodStart: now,
+            periodEnd: endDate,
+            dueDate: endDate,
+            subtotal,
+            ppnAmount,
+            totalAmount,
+            status: "UNPAID",
+            note: `Tagihan Penuh Ganti Paket (${existing.profile.name} -> ${newProfile.name})`,
+            items: {
+              create: [
+                {
+                  description: `Perubahan Paket ${existing.profile.name} → ${newProfile.name}`,
+                  qty: 1,
+                  unitPrice: subtotal,
+                  total: subtotal
+                }
+              ]
+            }
+          }
+        });
+        createdInvoice = { id: inv.id, invoiceNumber: inv.invoiceNumber, totalAmount: inv.totalAmount };
+      }
+
+      let coaSent = false;
+      if (b.sendCoaOnProfileChange !== false && updated.status === "ACTIVE") {
+        const activeSession = await getActiveSessionForUser(updated.username).catch(() => null);
+        await enqueueCoaDisconnect({
+          username: updated.username,
+          nasIp: activeSession?.nasipaddress || updated.nas.ipAddress,
+          coaPort: updated.nas.coaPort,
+          secretEnc: updated.nas.secretEnc,
+          action: "DISCONNECT",
+          framedIp: activeSession?.framedipaddress || updated.staticIp,
+          acctSessionId: activeSession?.acctsessionid || null
+        }).catch(() => null);
+        coaSent = true;
+      }
+
+      const actionName =
+        prorataResult.changeType === "UPGRADE"
+          ? "UPGRADE_PACKAGE"
+          : prorataResult.changeType === "DOWNGRADE"
+            ? "DOWNGRADE_PACKAGE"
+            : "CHANGE_PACKAGE";
+      await prisma.auditLog.create({
+        data: {
+          userId: request.authUser?.id,
+          actorName: request.authUser?.fullName || "Admin",
+          ipAddress: request.ip,
+          action: actionName,
+          detail: `${actionName} ${updated.customer.name} (${updated.username}): ${existing.profile.name} -> ${newProfile.name} [Mode: ${planChangeMode}, Sisa: ${prorataResult.remainingDays}/${prorataResult.totalDays} hr, Prorata: ${formatRupiah(prorataResult.prorataTotal)}]`
+        }
+      });
+
+      if (b.sendWaOnProfileChange !== false && updated.customer.phone) {
+        const portalUrl = `${getTenantPublicUrl()}/portal`;
+        const billingLine = createdInvoice
+          ? `\nTagihan Prorata (${createdInvoice.invoiceNumber}): *${formatRupiah(createdInvoice.totalAmount)}*\nBayar di: ${portalUrl}`
+          : invoiceDiscounted || walletCredited > 0
+            ? `\nPenyesuaian Prorata: ${invoiceDiscounted ? `Potongan tagihan ${invoiceDiscounted.invoiceNumber} sebesar ${formatRupiah(invoiceDiscounted.discountAdded)}` : ""}${walletCredited > 0 ? `${invoiceDiscounted ? " & " : ""}Kredit saldo dompet ${formatRupiah(walletCredited)}` : ""}`
+            : planChangeMode === "NEXT_CYCLE_ONLY"
+              ? `\nHarga paket baru (${formatRupiah(newProfile.price)}/bln) berlaku mulai siklus tagihan berikutnya.`
+              : "";
+        const waMsg =
+          `Halo *${updated.customer.name}*,\n\n` +
+          `Paket layanan internet Anda (${updated.serviceNumber}) telah diperbarui:\n` +
+          `• Paket Lama: ${existing.profile.name} (${formatRupiah(existing.profile.price)})\n` +
+          `• Paket Baru: *${newProfile.name}* (${formatRupiah(newProfile.price)})${newProfile.rateLimit ? ` · Speed ${newProfile.rateLimit}` : ""}` +
+          billingLine;
+        await createAndEnqueueWaLog({ phone: updated.customer.phone, message: waMsg }).catch(() => null);
+      }
+
+      planChangeSummary = {
+        changeType: prorataResult.changeType,
+        mode: planChangeMode,
+        prorata: prorataResult,
+        createdInvoice,
+        walletCredited,
+        invoiceDiscounted,
+        coaSent
+      };
+    }
+
+    return { ...updated, passwordEnc: undefined, passwordMasked: "•••••••••••", planChangeSummary };
   });
 
   app.delete("/api/subscriptions/:id", { preHandler: [requirePermission("langganan.delete")] }, async (request, reply) => {
