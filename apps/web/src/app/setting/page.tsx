@@ -332,7 +332,7 @@ export default function SettingPage() {
             { id: "domain", label: "2. Custom Domain" },
             { id: "portal", label: "3. Portal Pelanggan" },
             { id: "tripay", label: "4. Pembayaran (Tripay)" },
-            { id: "api", label: "5. Pengaturan API" },
+            ...(isSuperAdmin ? [{ id: "api", label: "5. Pengaturan API" }] : []),
             { id: "wilayah", label: "6. Wilayah / Area" }
           ].map((t) => (
             <Button
@@ -471,12 +471,19 @@ export default function SettingPage() {
 
               {tab === "domain" ? (
                 <div className="space-y-3 text-sm text-slate-600 dark:text-slate-300">
-                  <p>
-                    Server ini menjalankan Nginx & Cloudflare Tunnel (`cloudflared`) secara terpisah.
-                    Gunakan template vhost <code>infra/nginx/billing-radius.conf.example</code> untuk
-                    mengarahkan subdomain Anda ke <code>127.0.0.1:4100</code> tanpa menyentuh konfigurasi
-                    eksisting.
-                  </p>
+                  {isSuperAdmin ? (
+                    <p>
+                      Server ini menjalankan Nginx & Cloudflare Tunnel (`cloudflared`) secara terpisah.
+                      Gunakan template vhost <code>infra/nginx/billing-radius.conf.example</code> untuk
+                      mengarahkan subdomain Anda ke <code>127.0.0.1:4100</code> tanpa menyentuh konfigurasi
+                      eksisting.
+                    </p>
+                  ) : (
+                    <p>
+                      Kelola keamanan IP akses admin serta konfigurasi Domain / Realm autentikasi PPPoE dan
+                      Hotspot untuk jaringan Anda.
+                    </p>
+                  )}
                   <Input
                     label="Whitelist IP Admin Panel (Opsional, pisahkan koma)"
                     placeholder="10.10.10.0/24, 192.168.1.0/24"

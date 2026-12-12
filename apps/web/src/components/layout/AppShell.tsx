@@ -89,6 +89,7 @@ export function AppShell({
   const [dark, setDark] = useState(false);
   const [clock, setClock] = useState("");
   const [health, setHealth] = useState<HealthState | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     voucher: pathname.startsWith("/voucher"),
     langganan: pathname.startsWith("/langganan"),
@@ -124,6 +125,12 @@ export function AppShell({
     apiFetch<HealthState>("/api/health")
       .then((h) => {
         if (active) setHealth(h);
+      })
+      .catch(() => null);
+
+    apiFetch<{ user?: { isSuperAdmin?: boolean } }>("/api/auth/me")
+      .then((me) => {
+        if (active) setIsSuperAdmin(Boolean(me?.user?.isSuperAdmin));
       })
       .catch(() => null);
 
@@ -170,7 +177,9 @@ export function AppShell({
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {SIDEBAR_MENU.map((item) => {
+        {SIDEBAR_MENU.filter(
+          (item) => isSuperAdmin || !["tools", "docs", "about"].includes(item.id)
+        ).map((item) => {
           const Icon = ICON_MAP[item.icon] || LayoutDashboard;
           if (item.children) {
             const isOpen = !!openGroups[item.id];

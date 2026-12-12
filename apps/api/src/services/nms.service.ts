@@ -133,24 +133,29 @@ function validateNmsBaseUrl(raw: string): string {
   return trimmed;
 }
 
-export async function getNmsRuntimeConfig() {
+export async function getNmsRuntimeConfig(tenantId = "default") {
   const setting = await prisma.systemSetting.upsert({
-    where: { id: "default" },
+    where: { id: tenantId },
     update: {},
-    create: { id: "default" }
+    create: { id: tenantId }
   });
 
-  const url = setting.nmsUrl?.trim() || process.env.NMS_URL?.trim() || "";
-  const username = setting.nmsUsername?.trim() || process.env.NMS_USERNAME?.trim() || "";
+  const url =
+    setting.nmsUrl?.trim() || (tenantId === "default" ? process.env.NMS_URL?.trim() || "" : "");
+  const username =
+    setting.nmsUsername?.trim() ||
+    (tenantId === "default" ? process.env.NMS_USERNAME?.trim() || "" : "");
   const password = setting.nmsPasswordEnc
     ? decryptSecret(setting.nmsPasswordEnc)
-    : process.env.NMS_PASSWORD || "";
+    : tenantId === "default"
+      ? process.env.NMS_PASSWORD || ""
+      : "";
 
   return {
     url,
     username,
     password,
-    hasPassword: Boolean(setting.nmsPasswordEnc || process.env.NMS_PASSWORD),
+    hasPassword: Boolean(setting.nmsPasswordEnc || (tenantId === "default" && process.env.NMS_PASSWORD)),
     syncEnabled: setting.nmsSyncEnabled,
     syncIntervalMin: setting.nmsSyncIntervalMin,
     lastSyncAt: setting.nmsLastSyncAt,
@@ -158,13 +163,16 @@ export async function getNmsRuntimeConfig() {
   };
 }
 
-export async function updateNmsRuntimeConfig(input: {
-  nmsUrl: string;
-  nmsUsername: string;
-  nmsPassword?: string;
-  nmsSyncEnabled?: boolean;
-  nmsSyncIntervalMin?: number;
-}) {
+export async function updateNmsRuntimeConfig(
+  input: {
+    nmsUrl: string;
+    nmsUsername: string;
+    nmsPassword?: string;
+    nmsSyncEnabled?: boolean;
+    nmsSyncIntervalMin?: number;
+  },
+  tenantId = "default"
+) {
   const cleanUrl = input.nmsUrl.trim() ? validateNmsBaseUrl(input.nmsUrl) : "";
   const interval = Math.max(1, Math.min(60, Math.round(input.nmsSyncIntervalMin ?? 5)));
   const data: Record<string, unknown> = {
@@ -177,11 +185,13 @@ export async function updateNmsRuntimeConfig(input: {
     data.nmsPasswordEnc = encryptSecret(input.nmsPassword.trim());
   }
   inMemorySession = null;
-  await getRedis().del(REDIS_HASH_KEY, REDIS_OVERVIEW_KEY, REDIS_ALARMS_KEY).catch(() => null);
+  await getRedis()
+    .del(REDIS_HASH_KEY, REDIS_OVERVIEW_KEY, `${REDIS_OVERVIEW_KEY}:${tenantId}`, REDIS_ALARMS_KEY)
+    .catch(() => null);
   return prisma.systemSetting.upsert({
-    where: { id: "default" },
+    where: { id: tenantId },
     update: data,
-    create: { id: "default", ...data }
+    create: { id: tenantId, ...data }
   });
 }
 
@@ -496,10 +506,11 @@ export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSy
       fetchNmsAuthorized("/api/olts"),
       fetchNmsAuthorized("/api/network-check").catch(() => null),
       prisma.subscription.findMany({
+        where: { tenantId: "default" },
         select: { id: true, username: true }
       }),
-      prisma.nmsOnuCache.findMany(),
-      prisma.olt.findMany()
+      prisma.nmsOnuCache.findMany({ where: { tenantId: "default" } }),
+      prisma.olt.findMany({ where: { tenantId: "default" } })
     ]);
 
     if (!oltsRes.ok) {
@@ -584,6 +595,7 @@ export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSy
       if (delta.toCreate.length > 0) {
         await prisma.nmsOnuCache.createMany({
           data: delta.toCreate.map((item) => ({
+            tenantId: "default",
             oltHost: item.oltHost,
             oltName: item.oltName,
             onuIndex: item.onuIndex,
@@ -682,27 +694,31 @@ export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSy
   }
 }
 
-export async function getNmsOverview() {
+export async function getNmsOverview(tenantId = "default") {
   const redis = getRedis();
-  const cached = await redis.get(REDIS_OVERVIEW_KEY).catch(() => null);
+  const cacheKey = `${REDIS_OVERVIEW_KEY}:${tenantId}`;
+  const cached = await redis.get(cacheKey).catch(() => null);
   if (cached) {
     return JSON.parse(cached);
   }
 
-  const [cfg, allOnus, alarms, routers] = await Promise.all([
-    getNmsRuntimeConfig(),
-    prisma.nmsOnuCache.findMany({
-      select: {
-        oltHost: true,
-        oltName: true,
-        status: true,
-        rxPower: true,
-        subscriptionId: true
-      }
-    }),
-    cfgIsConfiguredSafe(),
+  const cfg = await getNmsRuntimeConfig(tenantId);
+  const [allOnus, alarms, routers] = await Promise.all([
+    cfg.url
+      ? prisma.nmsOnuCache.findMany({
+          where: { tenantId },
+          select: {
+            oltHost: true,
+            oltName: true,
+            status: true,
+            rxPower: true,
+            subscriptionId: true
+          }
+        })
+      : Promise.resolve([]),
+    cfg.url && tenantId === "default" ? cfgIsConfiguredSafe() : Promise.resolve({ today: [], olderCount: 0 }),
     prisma.nasDevice.findMany({
-      where: { isActive: true },
+      where: { tenantId, isActive: true },
       orderBy: { name: "asc" },
       select: {
         id: true,

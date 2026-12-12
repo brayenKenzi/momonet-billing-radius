@@ -2,7 +2,7 @@ import { FastifyInstance } from "fastify";
 import { libreQosSchema, oltSchema } from "@momonet/shared";
 import { prisma } from "../lib/db";
 import { encryptSecret } from "../lib/crypto";
-import { requirePermission } from "../lib/auth";
+import { getEffectiveTenantId, requirePermission } from "../lib/auth";
 import { enqueueGenieTask, listGenieDevices, setGenieWifi } from "../services/genieacs.service";
 import { buildOltSnmpScript, testOltSnmp } from "../services/olt.service";
 import { generateLibreQosCsv } from "../services/libreqos.service";
@@ -19,9 +19,10 @@ import {
 export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
   // === GENIEACS (TR-069) ===
   app.get("/api/acs/devices", { preHandler: [requirePermission("acs.view")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     try {
       const q = request.query as { status?: string; search?: string };
-      let devices = await listGenieDevices(300);
+      let devices = await listGenieDevices(300, tenantId);
       if (q.status === "ONLINE") devices = devices.filter((d) => d.online);
       else if (q.status === "OFFLINE") devices = devices.filter((d) => !d.online);
       if (q.search) {
@@ -36,43 +37,53 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
       }
       return devices;
     } catch (err) {
-      return reply.code(502).send({
-        error: err instanceof Error ? err.message : "Gagal menghubungi GenieACS NBI"
-      });
+      const msg = err instanceof Error ? err.message : "Gagal menghubungi GenieACS NBI";
+      if (msg.includes("belum dikonfigurasi")) {
+        return [];
+      }
+      return reply.code(502).send({ error: msg });
     }
   });
 
   app.post("/api/acs/devices/:id/summon", { preHandler: [requirePermission("acs.view")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
     try {
-      return await enqueueGenieTask(decodeURIComponent(id), {
-        name: "getParameterValues",
-        parameterNames: ["InternetGatewayDevice.DeviceInfo.UpTime"]
-      });
+      return await enqueueGenieTask(
+        decodeURIComponent(id),
+        {
+          name: "getParameterValues",
+          parameterNames: ["InternetGatewayDevice.DeviceInfo.UpTime"]
+        },
+        tenantId
+      );
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : "Summon gagal" });
     }
   });
 
   app.post("/api/acs/devices/:id/reboot", { preHandler: [requirePermission("acs.reboot")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
     try {
-      return await enqueueGenieTask(decodeURIComponent(id), { name: "reboot" });
+      return await enqueueGenieTask(decodeURIComponent(id), { name: "reboot" }, tenantId);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : "Reboot gagal" });
     }
   });
 
   app.post("/api/acs/devices/:id/reset", { preHandler: [requirePermission("acs.reset")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
     try {
-      return await enqueueGenieTask(decodeURIComponent(id), { name: "factoryReset" });
+      return await enqueueGenieTask(decodeURIComponent(id), { name: "factoryReset" }, tenantId);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : "Factory reset gagal" });
     }
   });
 
   app.post("/api/acs/devices/:id/wifi", { preHandler: [requirePermission("acs.wifi")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
     const body = (request.body || {}) as { band?: "2.4" | "5"; ssid?: string; password?: string };
     try {
@@ -80,7 +91,8 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
         deviceId: decodeURIComponent(id),
         band: body.band === "5" ? "5" : "2.4",
         ssid: body.ssid,
-        password: body.password
+        password: body.password,
+        tenantId
       });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : "Update Wi-Fi gagal" });
@@ -99,26 +111,32 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
   });
 
   // === OLT SNMP ===
-  app.get("/api/olt", { preHandler: [requirePermission("ftth.view")] }, async () => {
-    return prisma.olt.findMany({ orderBy: { name: "asc" } });
+  app.get("/api/olt", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    return prisma.olt.findMany({ where: { tenantId }, orderBy: { name: "asc" } });
   });
 
   app.post("/api/olt", { preHandler: [requirePermission("ftth.create")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = oltSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Data OLT tidak valid" });
-    return reply.code(201).send(await prisma.olt.create({ data: parsed.data }));
+    return reply.code(201).send(await prisma.olt.create({ data: { ...parsed.data, tenantId } }));
   });
 
   app.put("/api/olt/:id", { preHandler: [requirePermission("ftth.update")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
     const parsed = oltSchema.partial().safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Data OLT tidak valid" });
+    const existing = await prisma.olt.findFirst({ where: { id, tenantId } });
+    if (!existing) return reply.code(404).send({ error: "OLT tidak ditemukan" });
     return prisma.olt.update({ where: { id }, data: parsed.data });
   });
 
   app.delete("/api/olt/:id", { preHandler: [requirePermission("ftth.delete")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
-    await prisma.olt.delete({ where: { id } });
+    await prisma.olt.deleteMany({ where: { id, tenantId } });
     return { ok: true };
   });
 
@@ -148,8 +166,9 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
   });
 
   // === NMS TERINTEGRASI (ADT MONITORING 8080 + LINTAS SINKRON) ===
-  app.get("/api/nms/config", { preHandler: [requirePermission("ftth.view")] }, async () => {
-    const cfg = await getNmsRuntimeConfig();
+  app.get("/api/nms/config", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const cfg = await getNmsRuntimeConfig(tenantId);
     return {
       nmsUrl: cfg.url,
       nmsUsername: cfg.username,
@@ -162,6 +181,7 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
   });
 
   app.put("/api/nms/config", { preHandler: [requirePermission("ftth.update")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const body = (request.body || {}) as {
       nmsUrl?: string;
       nmsUsername?: string;
@@ -170,13 +190,16 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
       syncIntervalMin?: number;
     };
     try {
-      await updateNmsRuntimeConfig({
-        nmsUrl: body.nmsUrl || "",
-        nmsUsername: body.nmsUsername || "",
-        nmsPassword: body.nmsPassword,
-        nmsSyncEnabled: body.syncEnabled,
-        nmsSyncIntervalMin: body.syncIntervalMin
-      });
+      await updateNmsRuntimeConfig(
+        {
+          nmsUrl: body.nmsUrl || "",
+          nmsUsername: body.nmsUsername || "",
+          nmsPassword: body.nmsPassword,
+          nmsSyncEnabled: body.syncEnabled,
+          nmsSyncIntervalMin: body.syncIntervalMin
+        },
+        tenantId
+      );
       return { ok: true };
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : "Konfigurasi NMS tidak valid" });
@@ -196,23 +219,32 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
     }
   });
 
-  app.post("/api/nms/sync", { preHandler: [requirePermission("ftth.update")] }, async (_request, reply) => {
+  app.post("/api/nms/sync", { preHandler: [requirePermission("ftth.update")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     try {
+      if (tenantId !== "default") {
+        const cfg = await getNmsRuntimeConfig(tenantId);
+        if (!cfg.url) {
+          return { ok: true, skippedNoChange: true, totalOnu: 0 };
+        }
+      }
       return await syncNmsDelta({ force: true });
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : "Sinkronisasi NMS gagal" });
     }
   });
 
-  app.get("/api/nms/overview", { preHandler: [requirePermission("ftth.view")] }, async (_request, reply) => {
+  app.get("/api/nms/overview", { preHandler: [requirePermission("ftth.view")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     try {
-      return await getNmsOverview();
+      return await getNmsOverview(tenantId);
     } catch (err) {
       return reply.code(500).send({ error: err instanceof Error ? err.message : "Gagal memuat ringkasan NMS" });
     }
   });
 
   app.get("/api/nms/onus", { preHandler: [requirePermission("ftth.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const q = request.query as {
       oltHost?: string;
       status?: string;
@@ -225,7 +257,7 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
     const page = Math.max(1, Number(q.page || 1));
     const pageSize = Math.min(100, Math.max(10, Number(q.pageSize || 50)));
 
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = { tenantId };
     if (q.oltHost) where.oltHost = q.oltHost;
     if (q.status === "Online" || q.status === "Offline") where.status = q.status;
     if (q.signal === "WEAK") where.rxPower = { lt: -25 };
@@ -286,6 +318,7 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/nms/onu/detail", { preHandler: [requirePermission("ftth.view")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const q = request.query as { host?: string; mac?: string; index?: string; days?: string };
     if (!q.host || !q.mac || !q.index) {
       return reply.code(400).send({ error: "Parameter host, mac, dan index wajib diisi" });
@@ -293,7 +326,7 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
     try {
       const detail = await getNmsOnuDetail(q.host, q.mac, q.index, q.days || "1");
       const cached = await prisma.nmsOnuCache.findFirst({
-        where: { oltHost: q.host, macAddress: q.mac.toUpperCase(), onuIndex: q.index }
+        where: { tenantId, oltHost: q.host, macAddress: q.mac.toUpperCase(), onuIndex: q.index }
       });
       const sub = cached?.subscriptionId
         ? await prisma.subscription.findUnique({

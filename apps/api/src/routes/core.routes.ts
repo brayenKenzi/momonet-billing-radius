@@ -159,6 +159,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     });
     await prisma.auditLog.create({
       data: {
+        tenantId: user.tenantId || "default",
         userId: user.id,
         actorName: user.fullName,
         ipAddress: request.ip,
@@ -249,7 +250,8 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       onlineSessions,
       soldVouchersToday,
       soldVouchersMonth,
-      allVoucherUsernames
+      allVoucherUsernames,
+      allSubUsernames
     ] = await Promise.all([
       prisma.payment.aggregate({
         _sum: { amount: true },
@@ -276,7 +278,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       prisma.subscription.count({ where: { tenantId } }),
       prisma.voucher.count({ where: { tenantId } }),
       prisma.nasDevice.count({ where: { tenantId, isActive: true } }),
-      prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 8 }),
+      prisma.auditLog.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 8 }),
       listOnlineSessions(10000).catch(() => []),
       prisma.voucher.findMany({
         where: { tenantId, status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfDay } },
@@ -286,12 +288,14 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         where: { tenantId, status: { in: ["ACTIVE", "EXPIRED"] }, activatedAt: { gte: startOfMonth, lt: endOfMonth } },
         include: { profile: { select: { price: true } } }
       }),
-      prisma.voucher.findMany({ where: { tenantId }, select: { username: true } })
+      prisma.voucher.findMany({ where: { tenantId }, select: { username: true } }),
+      prisma.subscription.findMany({ where: { tenantId }, select: { username: true } })
     ]);
 
     const voucherSet = new Set(allVoucherUsernames.map((v) => v.username));
+    const subSet = new Set((allSubUsernames || []).map((s) => s.username));
     const voucherOnline = onlineSessions.filter((s) => voucherSet.has(s.username)).length;
-    const pppoeOnline = onlineSessions.length - voucherOnline;
+    const pppoeOnline = onlineSessions.filter((s) => subSet.has(s.username)).length;
     const voucherIncome = soldVouchersToday.reduce((sum, v) => sum + v.profile.price, 0);
 
     const dailyIncome = new Array<number>(daysInMonth).fill(0);
@@ -1342,29 +1346,33 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get("/api/subscriptions/stops", { preHandler: [requirePermission("langganan.view")] }, async () => {
+  app.get("/api/subscriptions/stops", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.subscriptionStop.findMany({
+      where: { subscription: { tenantId } },
       include: { subscription: { include: { customer: true, profile: true, mitra: true } } },
       orderBy: { stoppedAt: "desc" }
     });
   });
 
-  app.get("/api/subscriptions/online", { preHandler: [requirePermission("langganan.view")] }, async () => {
-    const [sessions, voucherUsers] = await Promise.all([
-      listOnlineSessions(300),
-      prisma.voucher.findMany({ select: { username: true } })
+  app.get("/api/subscriptions/online", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const [sessions, tenantSubs] = await Promise.all([
+      listOnlineSessions(1000),
+      prisma.subscription.findMany({ where: { tenantId }, select: { username: true } })
     ]);
-    const voucherSet = new Set(voucherUsers.map((v) => v.username));
-    return sessions.filter((s) => !voucherSet.has(s.username));
+    const subSet = new Set(tenantSubs.map((s) => s.username));
+    return sessions.filter((s) => subSet.has(s.username));
   });
 
-  app.get("/api/subscriptions/offline", { preHandler: [requirePermission("langganan.view")] }, async () => {
-    const [sessions, voucherUsers] = await Promise.all([
-      listOfflineSessions(300),
-      prisma.voucher.findMany({ select: { username: true } })
+  app.get("/api/subscriptions/offline", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const [sessions, tenantSubs] = await Promise.all([
+      listOfflineSessions(1000),
+      prisma.subscription.findMany({ where: { tenantId }, select: { username: true } })
     ]);
-    const voucherSet = new Set(voucherUsers.map((v) => v.username));
-    return sessions.filter((s) => !voucherSet.has(s.username));
+    const subSet = new Set(tenantSubs.map((s) => s.username));
+    return sessions.filter((s) => subSet.has(s.username));
   });
 
   app.post("/api/subscriptions/sessions/:username/kick", { preHandler: [requirePermission("langganan.kick")] }, async (request, reply) => {

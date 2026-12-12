@@ -138,9 +138,15 @@ export function normalizeGenieDevice(raw: Record<string, unknown>, nowMs = Date.
   };
 }
 
-export async function getGenieAcsUrl(): Promise<string> {
-  const sys = await prisma.systemSetting.findUnique({ where: { id: "default" } });
-  const rawUrl = process.env.GENIEACS_NBI_URL || sys?.genieacsNbiUrl || "http://172.25.0.1:7557";
+export async function getGenieAcsUrl(tenantId = "default"): Promise<string> {
+  const sys = await prisma.systemSetting.findUnique({ where: { id: tenantId } });
+  const rawUrl =
+    tenantId === "default"
+      ? process.env.GENIEACS_NBI_URL || sys?.genieacsNbiUrl || "http://172.25.0.1:7557"
+      : sys?.genieacsNbiUrl || "";
+  if (!rawUrl.trim()) {
+    throw new Error("GenieACS NBI URL belum dikonfigurasi");
+  }
   const parsed = new URL(rawUrl);
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error("GenieACS NBI URL harus menggunakan protokol http atau https");
@@ -148,8 +154,8 @@ export async function getGenieAcsUrl(): Promise<string> {
   return parsed.toString().replace(/\/$/, "");
 }
 
-export async function listGenieDevices(limit = 300): Promise<NormalizedAcsDevice[]> {
-  const baseUrl = await getGenieAcsUrl();
+export async function listGenieDevices(limit = 300, tenantId = "default"): Promise<NormalizedAcsDevice[]> {
+  const baseUrl = await getGenieAcsUrl(tenantId);
   const projection = [
     "_id",
     "_lastInform",
@@ -176,9 +182,10 @@ export async function listGenieDevices(limit = 300): Promise<NormalizedAcsDevice
 
 export async function enqueueGenieTask(
   deviceId: string,
-  taskPayload: Record<string, unknown>
+  taskPayload: Record<string, unknown>,
+  tenantId = "default"
 ): Promise<unknown> {
-  const baseUrl = await getGenieAcsUrl();
+  const baseUrl = await getGenieAcsUrl(tenantId);
   const resp = await fetch(
     `${baseUrl}/devices/${encodeURIComponent(deviceId)}/tasks?connection_request`,
     {
@@ -204,6 +211,7 @@ export async function setGenieWifi(params: {
   band: "2.4" | "5";
   ssid?: string;
   password?: string;
+  tenantId?: string;
 }) {
   const wlanIdx = params.band === "5" ? 5 : 1;
   const parameterValues: Array<[string, string, string]> = [];
@@ -229,8 +237,12 @@ export async function setGenieWifi(params: {
   if (parameterValues.length === 0) {
     throw new Error("SSID atau Password Wi-Fi wajib diisi");
   }
-  return enqueueGenieTask(params.deviceId, {
-    name: "setParameterValues",
-    parameterValues
-  });
+  return enqueueGenieTask(
+    params.deviceId,
+    {
+      name: "setParameterValues",
+      parameterValues
+    },
+    params.tenantId || "default"
+  );
 }

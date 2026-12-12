@@ -279,13 +279,19 @@ export async function provisionTenantFromOrder(orderId: string) {
       update: {
         companyName: order.ispName,
         hotspotName: order.ispName,
-        csWhatsapp: order.ownerPhone
+        csWhatsapp: order.ownerPhone,
+        genieacsNbiUrl: "",
+        hotspotDnsName: "",
+        nmsUrl: ""
       },
       create: {
         id: tenant.id,
         companyName: order.ispName,
         hotspotName: order.ispName,
         csWhatsapp: order.ownerPhone,
+        genieacsNbiUrl: "",
+        hotspotDnsName: "",
+        nmsUrl: "",
         radiusRealms: order.subdomainCode,
         radiusStripRealm: true
       }

@@ -160,8 +160,10 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
   });
 
   // === TOPUP & MUTASI SALDO MITRA ===
-  app.get("/api/topups", { preHandler: [requirePermission("mitra.wallet")] }, async () => {
+  app.get("/api/topups", { preHandler: [requirePermission("mitra.wallet")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.topupInvoice.findMany({
+      where: { mitra: { tenantId } },
       include: { mitra: true },
       orderBy: { createdAt: "desc" },
       take: 200
@@ -225,8 +227,10 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     return result;
   });
 
-  app.get("/api/mutations", { preHandler: [requirePermission("mitra.wallet")] }, async () => {
+  app.get("/api/mutations", { preHandler: [requirePermission("mitra.wallet")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     return prisma.walletMutation.findMany({
+      where: { mitra: { tenantId } },
       include: { mitra: true },
       orderBy: { createdAt: "desc" },
       take: 300
@@ -675,18 +679,25 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get("/api/vouchers/online", { preHandler: [requirePermission("voucher.view")] }, async () => {
-    const sessions = await listOnlineSessions(300);
-    const vouchers = await prisma.voucher.findMany({
-      select: { username: true, profile: { select: { name: true } }, mitra: { select: { name: true } }, outletName: true }
-    });
+  app.get("/api/vouchers/online", { preHandler: [requirePermission("voucher.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const [sessions, vouchers] = await Promise.all([
+      listOnlineSessions(1000),
+      prisma.voucher.findMany({
+        where: { tenantId },
+        select: { username: true, profile: { select: { name: true } }, mitra: { select: { name: true } }, outletName: true }
+      })
+    ]);
     const map = new Map(vouchers.map((v) => [v.username, v]));
     return sessions.filter((s) => map.has(s.username)).map((s) => ({ ...s, voucher: map.get(s.username) }));
   });
 
-  app.get("/api/vouchers/offline", { preHandler: [requirePermission("voucher.view")] }, async () => {
-    const sessions = await listOfflineSessions(300);
-    const vouchers = await prisma.voucher.findMany({ select: { username: true } });
+  app.get("/api/vouchers/offline", { preHandler: [requirePermission("voucher.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const [sessions, vouchers] = await Promise.all([
+      listOfflineSessions(1000),
+      prisma.voucher.findMany({ where: { tenantId }, select: { username: true } })
+    ]);
     const set = new Set(vouchers.map((v) => v.username));
     return sessions.filter((s) => set.has(s.username));
   });
@@ -771,15 +782,18 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
   });
 
   // === KUPON DISKON ===
-  app.get("/api/coupons", { preHandler: [requirePermission("billing.view")] }, async () => {
-    return prisma.coupon.findMany({ orderBy: { createdAt: "desc" } });
+  app.get("/api/coupons", { preHandler: [requirePermission("billing.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    return prisma.coupon.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
   });
 
   app.post("/api/coupons", { preHandler: [requirePermission("billing.generate")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const parsed = couponSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Kupon tidak valid" });
     const created = await prisma.coupon.create({
       data: {
+        tenantId,
         name: parsed.data.name,
         code: parsed.data.code.toUpperCase(),
         discount: parsed.data.discount,
@@ -791,8 +805,9 @@ export async function registerVoucherMitraRoutes(app: FastifyInstance) {
   });
 
   app.delete("/api/coupons/:id", { preHandler: [requirePermission("billing.delete")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
-    await prisma.coupon.delete({ where: { id } });
+    await prisma.coupon.deleteMany({ where: { id, tenantId } });
     return { ok: true };
   });
 

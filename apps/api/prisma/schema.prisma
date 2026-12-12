@@ -145,6 +145,7 @@ model UserSession {
 
 model AuditLog {
   id        String   @id @default(cuid())
+  tenantId  String   @default("default")
   userId    String?
   user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   actorName String
@@ -153,11 +154,13 @@ model AuditLog {
   detail    String
   createdAt DateTime @default(now())
 
+  @@index([tenantId, createdAt])
   @@index([createdAt])
 }
 
 model ApiKey {
   id          String    @id @default(cuid())
+  tenantId    String    @default("default")
   name        String
   apiKey      String    @unique
   secretEnc   String
@@ -166,6 +169,8 @@ model ApiKey {
   lastUsedAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+
+  @@index([tenantId])
 }
 
 model Region {
@@ -461,6 +466,7 @@ model WaTemplate {
 
 model WaLog {
   id         String   @id @default(cuid())
+  tenantId   String   @default("default")
   gateway    String   @default("FONNTE")
   phone      String
   message    String
@@ -470,6 +476,7 @@ model WaLog {
   sentAt     DateTime?
   createdAt  DateTime @default(now())
 
+  @@index([tenantId, createdAt])
   @@index([status, createdAt])
 }
 
@@ -498,9 +505,9 @@ model SystemSetting {
   fonnteDelaySeconds      Int      @default(3)
   telegramGroupId         String?
   telegramBotTokenEnc     String?
-  hotspotName             String   @default("MOMO HOTSPOT")
-  hotspotDnsName          String   @default("hotspot.momonet.id")
-  genieacsNbiUrl          String   @default("http://172.25.0.1:7557")
+  hotspotName             String   @default("HOTSPOT ISP")
+  hotspotDnsName          String   @default("")
+  genieacsNbiUrl          String   @default("")
   nmsUrl                  String   @default("")
   nmsUsername             String?
   nmsPasswordEnc          String?
@@ -636,14 +643,18 @@ model WalletMutation {
 
 model Coupon {
   id          String    @id @default(cuid())
+  tenantId    String    @default("default")
   name        String
-  code        String    @unique
+  code        String
   discount    Int
   minTrx      Int       @default(0)
   validFrom   DateTime  @default(now())
   expiredAt   DateTime?
   usedCount   Int       @default(0)
   createdAt   DateTime  @default(now())
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
 }
 
 model OperatingTransaction {
@@ -698,6 +709,7 @@ model Odp {
 
 model Olt {
   id             String   @id @default(cuid())
+  tenantId       String   @default("default")
   name           String
   vendor         String
   model          String
@@ -707,6 +719,8 @@ model Olt {
   communityRead  String   @default("public")
   communityWrite String   @default("private")
   createdAt      DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 model Ticket {
@@ -809,6 +823,7 @@ model ClientWalletLedger {
 // === Cache & Lintas Sinkron ONU dari ADT Monitoring NMS ===
 model NmsOnuCache {
   id             String   @id @default(cuid())
+  tenantId       String   @default("default")
   oltHost        String
   oltName        String
   onuIndex       String
@@ -827,7 +842,8 @@ model NmsOnuCache {
   lastSeenAt     DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  @@unique([oltHost, onuIndex, macAddress])
+  @@unique([tenantId, oltHost, onuIndex, macAddress])
+  @@index([tenantId])
   @@index([oltHost, status])
   @@index([pppoeUsername])
   @@index([subscriptionId])

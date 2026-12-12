@@ -336,6 +336,7 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
       prisma.nmsOnuCache
         .findMany({
           where: {
+            tenantId,
             OR: [{ subscriptionId: { not: null } }, { pppoeUsername: { not: null } }]
           },
           select: {
@@ -440,6 +441,7 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
       prisma.nmsOnuCache
         .findFirst({
           where: {
+            tenantId: sub.tenantId,
             OR: [
               { subscriptionId: sub.id },
               { pppoeUsername: { equals: sub.username, mode: "insensitive" } }
@@ -448,7 +450,7 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
           orderBy: { updatedAt: "desc" }
         })
         .catch(() => null),
-      listGenieDevices(400).catch((err) => {
+      listGenieDevices(400, sub.tenantId).catch((err) => {
         genieError = err instanceof Error ? err.message : "GenieACS tidak terjangkau";
         return null;
       })
@@ -587,18 +589,21 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   });
 
   // === HMAC API KEYS (/setting Tab 5) ===
-  app.get("/api/api-keys", { preHandler: [requirePermission("setting.manage")] }, async () => {
-    const rows = await prisma.apiKey.findMany({ orderBy: { createdAt: "desc" } });
+  app.get("/api/api-keys", { preHandler: [requirePermission("setting.manage")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    const rows = await prisma.apiKey.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
     return rows.map((r) => ({ ...r, secretEnc: undefined, secretMasked: "••••••••" }));
   });
 
   app.post("/api/api-keys", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
+    const tenantId = getEffectiveTenantId(request);
     const body = (request.body || {}) as { name: string; whitelistIp?: string };
     if (!body.name) return reply.code(400).send({ error: "Nama API Key wajib diisi" });
     const apiKey = `mk_${crypto.randomBytes(12).toString("hex")}`;
     const plainSecret = crypto.randomBytes(24).toString("hex");
     const created = await prisma.apiKey.create({
       data: {
+        tenantId,
         name: body.name,
         apiKey,
         secretEnc: encryptSecret(plainSecret),
@@ -609,8 +614,9 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   });
 
   app.delete("/api/api-keys/:id", { preHandler: [requirePermission("setting.manage")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
     const { id } = request.params as { id: string };
-    await prisma.apiKey.delete({ where: { id } });
+    await prisma.apiKey.deleteMany({ where: { id, tenantId } });
     return { ok: true };
   });
 
@@ -945,7 +951,8 @@ export async function registerPortalTicketFtthRoutes(app: FastifyInstance) {
   });
 
   // Helper list customers untuk dropdown Tiket Admin
-  app.get("/api/customers", { preHandler: [requireAuth] }, async () => {
-    return prisma.customer.findMany({ orderBy: { name: "asc" }, take: 300 });
+  app.get("/api/customers", { preHandler: [requireAuth] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    return prisma.customer.findMany({ where: { tenantId }, orderBy: { name: "asc" }, take: 300 });
   });
 }

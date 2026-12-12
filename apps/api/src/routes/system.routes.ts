@@ -270,8 +270,9 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get("/api/whatsapp/logs", { preHandler: [requirePermission("whatsapp.view")] }, async () => {
-    return prisma.waLog.findMany({ orderBy: { createdAt: "desc" }, take: 200 });
+  app.get("/api/whatsapp/logs", { preHandler: [requirePermission("whatsapp.view")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    return prisma.waLog.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 200 });
   });
 
   app.get("/api/whatsapp/templates", { preHandler: [requirePermission("whatsapp.view")] }, async () => {
@@ -689,12 +690,14 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     });
   });
 
-  app.get("/api/logs", { preHandler: [requireAuth] }, async () => {
-    return prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 300 });
+  app.get("/api/logs", { preHandler: [requireAuth] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    return prisma.auditLog.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 300 });
   });
 
-  app.delete("/api/logs", { preHandler: [requirePermission("admin.manage")] }, async () => {
-    await prisma.auditLog.deleteMany({});
+  app.delete("/api/logs", { preHandler: [requirePermission("admin.manage")] }, async (request) => {
+    const tenantId = getEffectiveTenantId(request);
+    await prisma.auditLog.deleteMany({ where: { tenantId } });
     return { ok: true };
   });
 
@@ -820,12 +823,18 @@ export async function registerSystemRoutes(app: FastifyInstance) {
         where: { id: tenant.id },
         update: {
           companyName: cleanName,
-          hotspotName: cleanName
+          hotspotName: cleanName,
+          genieacsNbiUrl: "",
+          hotspotDnsName: "",
+          nmsUrl: ""
         },
         create: {
           id: tenant.id,
           companyName: cleanName,
           hotspotName: cleanName,
+          genieacsNbiUrl: "",
+          hotspotDnsName: "",
+          nmsUrl: "",
           radiusRealms: cleanCode,
           radiusStripRealm: true
         }

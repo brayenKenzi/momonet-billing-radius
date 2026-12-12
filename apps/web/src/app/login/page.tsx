@@ -29,7 +29,7 @@ interface HealthState {
 export default function LoginPage() {
   const router = useRouter();
   const branding = usePublicBranding();
-  const [username, setUsername] = useState("superadmin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [dark, setDark] = useState(false);
