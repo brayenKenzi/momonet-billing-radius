@@ -13,6 +13,7 @@ import {
   Wallet
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -50,6 +51,7 @@ export default function TransaksiKasPage() {
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [open, setOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TrxRow | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [sourceFilter, setSourceFilter] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState("ALL");
@@ -67,6 +69,7 @@ export default function TransaksiKasPage() {
     setLoading(true);
     try {
       setRows(await apiFetch<TrxRow[]>("/api/transactions"));
+      setSelectedIds([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat transaksi");
     } finally {
@@ -131,6 +134,21 @@ export default function TransaksiKasPage() {
       (r.invoiceNumber || "").toLowerCase().includes(q)
     );
   });
+
+  const selectedRows = filtered.filter((r) => selectedIds.includes(r.id));
+  const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+  const deletableSelected = selectedRows.filter((r) => r.source !== "INVOICE");
+  const allSelected = filtered.length > 0 && filtered.every((r) => selectedIds.includes(r.id));
+
+  const handleBulkDeleteKas = async () => {
+    if (deletableSelected.length === 0) return;
+    if (!confirm(`Hapus ${deletableSelected.length} transaksi kas terpilih?`)) return;
+    for (const r of deletableSelected) {
+      await apiFetch(`/api/transactions/${r.id}`, { method: "DELETE" });
+    }
+    setNotice({ type: "success", message: `${deletableSelected.length} catatan transaksi kas dihapus.` });
+    await load();
+  };
 
   const summaryCards = [
     {
@@ -247,84 +265,108 @@ export default function TransaksiKasPage() {
               description="Pelunasan invoice pelanggan dan transaksi kas akan muncul otomatis di sini."
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-5 py-3 font-semibold">Tanggal</th>
-                    <th className="px-5 py-3 font-semibold">Sumber</th>
-                    <th className="px-5 py-3 font-semibold">Kategori</th>
-                    <th className="px-5 py-3 font-semibold">Jenis</th>
-                    <th className="px-5 py-3 font-semibold">Deskripsi</th>
-                    <th className="px-5 py-3 font-semibold">Admin / Kasir</th>
-                    <th className="px-5 py-3 text-right font-semibold">Total</th>
-                    <th className="px-5 py-3 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filtered.map((r) => {
-                    const isInvoice = r.source === "INVOICE";
-                    return (
-                      <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="tabular-nums whitespace-nowrap px-5 py-3 text-xs">
-                          {fmtDateTime(r.trxDate)}
-                        </td>
-                        <td className="px-5 py-3">
-                          <StatusBadge tone={isInvoice ? "sky" : "slate"}>
-                            {isInvoice ? "INVOICE PAID" : "KAS"}
-                          </StatusBadge>
-                        </td>
-                        <td className="px-5 py-3 text-xs font-medium">{r.category}</td>
-                        <td className="px-5 py-3">
-                          <StatusBadge tone={r.type === "INCOME" ? "emerald" : "rose"}>
-                            {r.type === "INCOME" ? "MASUK" : "KELUAR"}
-                          </StatusBadge>
-                        </td>
-                        <td className="px-5 py-3 text-xs">
-                          <div>{r.description}</div>
-                          {r.paymentChannel ? (
-                            <div className="mt-0.5 text-[11px] text-slate-500">
-                              Channel: {r.paymentChannel}
-                            </div>
-                          ) : null}
-                        </td>
-                        <td className="px-5 py-3 text-xs">{r.adminName}</td>
-                        <td
-                          className={`tabular-nums whitespace-nowrap px-5 py-3 text-right font-mono font-bold ${
-                            r.type === "INCOME"
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-rose-600 dark:text-rose-400"
-                          }`}
-                        >
-                          {r.type === "INCOME" ? "+" : "-"}
-                          {fmtRp(r.total)}
-                        </td>
-                        <td className="px-5 py-3 text-right">
-                          {isInvoice ? (
-                            <Link
-                              href="/billing/paid"
-                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-sky-600 hover:bg-slate-50 dark:border-slate-700 dark:text-sky-400 dark:hover:bg-slate-800"
-                              title="Lihat di Invoice Paid"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </Link>
-                          ) : (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setDeleteTarget(r)}
-                              title="Hapus Transaksi Kas"
-                            >
-                              <Trash2 className="h-4 w-4 text-rose-500" />
-                            </Button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <>
+              <SelectionActionBar
+                count={selectedIds.length}
+                label="transaksi dipilih"
+                singleName={selectedSingle?.description}
+                onClear={() => setSelectedIds([])}
+              >
+                {selectedSingle ? (
+                  selectedSingle.source === "INVOICE" ? (
+                    <Link
+                      href="/billing/paid"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-sky-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-400"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> Lihat di Invoice Paid
+                    </Link>
+                  ) : (
+                    <Button size="sm" variant="danger" onClick={() => setDeleteTarget(selectedSingle)}>
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus Kas
+                    </Button>
+                  )
+                ) : deletableSelected.length > 0 ? (
+                  <Button size="sm" variant="danger" onClick={() => void handleBulkDeleteKas()}>
+                    <Trash2 className="h-3.5 w-3.5" /> Hapus Kas ({deletableSelected.length})
+                  </Button>
+                ) : null}
+              </SelectionActionBar>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={() => setSelectedIds(allSelected ? [] : filtered.map((r) => r.id))}
+                        />
+                      </th>
+                      <th className="px-5 py-3 font-semibold">Tanggal</th>
+                      <th className="px-5 py-3 font-semibold">Sumber</th>
+                      <th className="px-5 py-3 font-semibold">Kategori</th>
+                      <th className="px-5 py-3 font-semibold">Jenis</th>
+                      <th className="px-5 py-3 font-semibold">Deskripsi</th>
+                      <th className="px-5 py-3 font-semibold">Admin / Kasir</th>
+                      <th className="px-5 py-3 text-right font-semibold">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {filtered.map((r) => {
+                      const isInvoice = r.source === "INVOICE";
+                      return (
+                        <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(r.id)}
+                              onChange={() =>
+                                setSelectedIds((prev) =>
+                                  prev.includes(r.id) ? prev.filter((x) => x !== r.id) : [...prev, r.id]
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="tabular-nums whitespace-nowrap px-5 py-3 text-xs">
+                            {fmtDateTime(r.trxDate)}
+                          </td>
+                          <td className="px-5 py-3">
+                            <StatusBadge tone={isInvoice ? "sky" : "slate"}>
+                              {isInvoice ? "INVOICE PAID" : "KAS"}
+                            </StatusBadge>
+                          </td>
+                          <td className="px-5 py-3 text-xs font-medium">{r.category}</td>
+                          <td className="px-5 py-3">
+                            <StatusBadge tone={r.type === "INCOME" ? "emerald" : "rose"}>
+                              {r.type === "INCOME" ? "MASUK" : "KELUAR"}
+                            </StatusBadge>
+                          </td>
+                          <td className="px-5 py-3 text-xs">
+                            <div>{r.description}</div>
+                            {r.paymentChannel ? (
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                Channel: {r.paymentChannel}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-5 py-3 text-xs">{r.adminName}</td>
+                          <td
+                            className={`tabular-nums whitespace-nowrap px-5 py-3 text-right font-mono font-bold ${
+                              r.type === "INCOME"
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {r.type === "INCOME" ? "+" : "-"}
+                            {fmtRp(r.total)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Surface>
       </div>

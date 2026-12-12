@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle, Plus } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -37,6 +38,7 @@ export default function TopupPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [open, setOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [form, setForm] = useState({
     mitraId: "",
@@ -54,6 +56,7 @@ export default function TopupPage() {
         apiFetch<Array<{ id: string; name: string }>>("/api/mitra")
       ]);
       setRows(ts);
+      setSelectedIds([]);
       setMitras(ms);
       if (!form.mitraId && ms[0]) setForm((f) => ({ ...f, mitraId: ms[0].id }));
     } catch (err) {
@@ -93,6 +96,27 @@ export default function TopupPage() {
     }
   };
 
+  const selectedRows = rows.filter((r) => selectedIds.includes(r.id));
+  const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+  const pendingSelected = selectedRows.filter((r) => r.status !== "PAID");
+  const allSelected = rows.length > 0 && rows.every((r) => selectedIds.includes(r.id));
+
+  const handleBulkApprove = async () => {
+    if (pendingSelected.length === 0) return;
+    setNotice(null);
+    let ok = 0;
+    for (const r of pendingSelected) {
+      try {
+        await apiFetch(`/api/topups/${r.id}/approve`, { method: "POST" });
+        ok += 1;
+      } catch {
+        // lanjut baris berikutnya
+      }
+    }
+    setNotice({ type: "success", message: `${ok}/${pendingSelected.length} TopUp disetujui & saldo mitra bertambah.` });
+    await load();
+  };
+
   return (
     <AppShell
       title="TopUp Saldo Mitra"
@@ -116,44 +140,74 @@ export default function TopupPage() {
               description="Klik TopUp Saldo untuk menambah deposit agen atau reseller voucher."
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-5 py-3 font-semibold">Invoice</th>
-                    <th className="px-5 py-3 font-semibold">Mitra</th>
-                    <th className="px-5 py-3 font-semibold">Channel</th>
-                    <th className="px-5 py-3 font-semibold">Nominal</th>
-                    <th className="px-5 py-3 font-semibold">Status</th>
-                    <th className="px-5 py-3 font-semibold">Tanggal</th>
-                    <th className="px-5 py-3 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {rows.map((r) => (
-                    <tr key={r.id}>
-                      <td className="tabular-nums px-5 py-3 font-mono text-xs">{r.invoiceNumber}</td>
-                      <td className="px-5 py-3 font-medium">{r.mitra.name}</td>
-                      <td className="px-5 py-3 text-xs">{r.channel || r.method}</td>
-                      <td className="tabular-nums px-5 py-3 font-mono font-bold">{fmtRp(r.amount)}</td>
-                      <td className="px-5 py-3">
-                        <StatusBadge tone={r.status === "PAID" ? "emerald" : "amber"}>
-                          {r.status}
-                        </StatusBadge>
-                      </td>
-                      <td className="tabular-nums px-5 py-3 text-xs">{fmtDateTime(r.createdAt)}</td>
-                      <td className="px-5 py-3 text-right">
-                        {r.status !== "PAID" ? (
-                          <Button size="sm" onClick={() => handleApprove(r)}>
-                            <CheckCircle className="h-3.5 w-3.5" /> Setujui
-                          </Button>
-                        ) : null}
-                      </td>
+            <>
+              <SelectionActionBar
+                count={selectedIds.length}
+                label="topup dipilih"
+                singleName={selectedSingle ? `${selectedSingle.invoiceNumber} (${selectedSingle.mitra.name})` : null}
+                onClear={() => setSelectedIds([])}
+              >
+                {selectedSingle ? (
+                  selectedSingle.status !== "PAID" ? (
+                    <Button size="sm" onClick={() => void handleApprove(selectedSingle)}>
+                      <CheckCircle className="h-3.5 w-3.5" /> Setujui
+                    </Button>
+                  ) : null
+                ) : pendingSelected.length > 0 ? (
+                  <Button size="sm" onClick={() => void handleBulkApprove()}>
+                    <CheckCircle className="h-3.5 w-3.5" /> Setujui ({pendingSelected.length})
+                  </Button>
+                ) : null}
+              </SelectionActionBar>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={() => setSelectedIds(allSelected ? [] : rows.map((r) => r.id))}
+                        />
+                      </th>
+                      <th className="px-5 py-3 font-semibold">Invoice</th>
+                      <th className="px-5 py-3 font-semibold">Mitra</th>
+                      <th className="px-5 py-3 font-semibold">Channel</th>
+                      <th className="px-5 py-3 font-semibold">Nominal</th>
+                      <th className="px-5 py-3 font-semibold">Status</th>
+                      <th className="px-5 py-3 font-semibold">Tanggal</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {rows.map((r) => (
+                      <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(r.id)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(r.id) ? prev.filter((x) => x !== r.id) : [...prev, r.id]
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="tabular-nums px-5 py-3 font-mono text-xs">{r.invoiceNumber}</td>
+                        <td className="px-5 py-3 font-medium">{r.mitra.name}</td>
+                        <td className="px-5 py-3 text-xs">{r.channel || r.method}</td>
+                        <td className="tabular-nums px-5 py-3 font-mono font-bold">{fmtRp(r.amount)}</td>
+                        <td className="px-5 py-3">
+                          <StatusBadge tone={r.status === "PAID" ? "emerald" : "amber"}>
+                            {r.status}
+                          </StatusBadge>
+                        </td>
+                        <td className="tabular-nums px-5 py-3 text-xs">{fmtDateTime(r.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Surface>
       </div>

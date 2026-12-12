@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { RefreshCw, Trash2, ZapOff } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -40,12 +41,14 @@ export default function LanggananOnlinePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
       setRows(await apiFetch<SessionRow[]>("/api/subscriptions/online"));
+      setSelectedIds([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat sesi online");
     } finally {
@@ -74,6 +77,35 @@ export default function LanggananOnlinePage() {
     load();
   };
 
+  const selectedRows = rows.filter((r) => selectedIds.includes(r.radacctid));
+  const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+  const allSelected = rows.length > 0 && rows.every((r) => selectedIds.includes(r.radacctid));
+
+  const handleBulkKick = async () => {
+    if (selectedRows.length === 0) return;
+    let ok = 0;
+    for (const r of selectedRows) {
+      try {
+        await apiFetch(`/api/subscriptions/sessions/${encodeURIComponent(r.username)}/kick`, {
+          method: "POST"
+        });
+        ok += 1;
+      } catch {
+        // lanjut baris berikutnya
+      }
+    }
+    setNotice({ type: "success", message: `Disconnect CoA dikirim ke ${ok}/${selectedRows.length} sesi.` });
+  };
+
+  const handleBulkCloseStale = async () => {
+    if (selectedRows.length === 0) return;
+    for (const r of selectedRows) {
+      await apiFetch(`/api/subscriptions/sessions/${r.radacctid}`, { method: "DELETE" });
+    }
+    setNotice({ type: "success", message: `${selectedRows.length} sesi stale dihapus dari daftar online.` });
+    await load();
+  };
+
   return (
     <AppShell
       title="Langganan Online"
@@ -97,55 +129,96 @@ export default function LanggananOnlinePage() {
               description="Sesi akan muncul otomatis setelah MikroTik NAS mengirim Accounting-Request ke port UDP 1813."
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-5 py-3 font-semibold">Username</th>
-                    <th className="px-5 py-3 font-semibold">IP Pelanggan</th>
-                    <th className="px-5 py-3 font-semibold">MAC Address</th>
-                    <th className="px-5 py-3 font-semibold">Router NAS</th>
-                    <th className="px-5 py-3 font-semibold">Upload / Download</th>
-                    <th className="px-5 py-3 font-semibold">Mulai Koneksi</th>
-                    <th className="px-5 py-3 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {rows.map((r) => (
-                    <tr key={r.radacctid} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-5 py-3.5 font-mono text-xs font-semibold text-teal-700 dark:text-teal-300">
-                        {r.username}
-                      </td>
-                      <td className="tabular-nums px-5 py-3.5 font-mono text-xs">
-                        {r.framed_ip || "-"}
-                      </td>
-                      <td className="tabular-nums px-5 py-3.5 font-mono text-xs text-slate-500">
-                        {r.mac_address || "-"}
-                      </td>
-                      <td className="tabular-nums px-5 py-3.5 font-mono text-xs">
-                        <StatusBadge tone="sky">{r.nas_ip}</StatusBadge>
-                      </td>
-                      <td className="tabular-nums px-5 py-3.5 text-xs">
-                        {fmtBytes(r.acctinputoctets)} / {fmtBytes(r.acctoutputoctets)}
-                      </td>
-                      <td className="tabular-nums px-5 py-3.5 text-xs text-slate-500">
-                        {fmtDateTime(r.acctstarttime)}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex gap-1.5">
-                          <Button size="sm" variant="danger" onClick={() => handleKick(r.username)}>
-                            <ZapOff className="h-3.5 w-3.5" /> Kick CoA
-                          </Button>
-                          <Button size="sm" variant="secondary" onClick={() => handleCloseStale(r.radacctid)} title="Hapus Sesi Stale">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </td>
+            <>
+              <SelectionActionBar
+                count={selectedIds.length}
+                label="sesi dipilih"
+                singleName={selectedSingle?.username}
+                onClear={() => setSelectedIds([])}
+              >
+                {selectedSingle ? (
+                  <>
+                    <Button size="sm" variant="danger" onClick={() => void handleKick(selectedSingle.username)}>
+                      <ZapOff className="h-3.5 w-3.5" /> Kick CoA
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleCloseStale(selectedSingle.radacctid)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus Stale
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button size="sm" variant="danger" onClick={() => void handleBulkKick()}>
+                      <ZapOff className="h-3.5 w-3.5" /> Kick CoA ({selectedIds.length})
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => void handleBulkCloseStale()}>
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus Stale ({selectedIds.length})
+                    </Button>
+                  </>
+                )}
+              </SelectionActionBar>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={() => setSelectedIds(allSelected ? [] : rows.map((r) => r.radacctid))}
+                        />
+                      </th>
+                      <th className="px-5 py-3 font-semibold">Username</th>
+                      <th className="px-5 py-3 font-semibold">IP Pelanggan</th>
+                      <th className="px-5 py-3 font-semibold">MAC Address</th>
+                      <th className="px-5 py-3 font-semibold">Router NAS</th>
+                      <th className="px-5 py-3 font-semibold">Upload / Download</th>
+                      <th className="px-5 py-3 font-semibold">Mulai Koneksi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {rows.map((r) => (
+                      <tr key={r.radacctid} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-4 py-3.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(r.radacctid)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(r.radacctid)
+                                  ? prev.filter((x) => x !== r.radacctid)
+                                  : [...prev, r.radacctid]
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs font-semibold text-teal-700 dark:text-teal-300">
+                          {r.username}
+                        </td>
+                        <td className="tabular-nums px-5 py-3.5 font-mono text-xs">
+                          {r.framed_ip || "-"}
+                        </td>
+                        <td className="tabular-nums px-5 py-3.5 font-mono text-xs text-slate-500">
+                          {r.mac_address || "-"}
+                        </td>
+                        <td className="tabular-nums px-5 py-3.5 font-mono text-xs">
+                          <StatusBadge tone="sky">{r.nas_ip}</StatusBadge>
+                        </td>
+                        <td className="tabular-nums px-5 py-3.5 text-xs">
+                          {fmtBytes(r.acctinputoctets)} / {fmtBytes(r.acctoutputoctets)}
+                        </td>
+                        <td className="tabular-nums px-5 py-3.5 text-xs text-slate-500">
+                          {fmtDateTime(r.acctstarttime)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Surface>
       </div>

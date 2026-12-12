@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { KeyRound, Plus, Shield, Trash2, ZapOff } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -62,6 +63,7 @@ export default function AdminPage() {
     description: "",
     permissions: [] as string[]
   });
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
 
   const load = async () => {
     setLoading(true);
@@ -74,6 +76,7 @@ export default function AdminPage() {
       setUsers(u);
       setRoles(r);
       setAllPermissions(p);
+      setSelectedUserIds([]);
       if (!form.roleId && r[0]) setForm((f) => ({ ...f, roleId: r[0].id }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat data admin");
@@ -205,60 +208,108 @@ export default function AdminPage() {
           ) : error ? (
             <ErrorState message={error} onRetry={load} />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-5 py-3 font-semibold">Nama Lengkap</th>
-                    <th className="px-5 py-3 font-semibold">Username</th>
-                    <th className="px-5 py-3 font-semibold">Role</th>
-                    <th className="px-5 py-3 font-semibold">Status Sesi</th>
-                    <th className="px-5 py-3 font-semibold">Login Terakhir</th>
-                    <th className="px-5 py-3 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td className="px-5 py-3.5 font-semibold">{u.fullName}</td>
-                      <td className="px-5 py-3.5 font-mono text-xs">{u.username}</td>
-                      <td className="px-5 py-3.5">
-                        <StatusBadge tone="sky">{u.role.name}</StatusBadge>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <StatusBadge tone={u.isOnline ? "emerald" : "slate"}>
-                          {u.isOnline ? "Online" : "Offline"}
-                        </StatusBadge>
-                      </td>
-                      <td className="tabular-nums px-5 py-3.5 text-xs text-slate-500">
-                        {fmtDateTime(u.lastLoginAt)} ({u.lastLoginIp || "-"})
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex gap-1.5">
-                          {u.isOnline ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => handleKick(u.id, u.fullName)}
-                            >
-                              <ZapOff className="h-3.5 w-3.5" /> Kick
-                            </Button>
-                          ) : null}
+            <>
+              {(() => {
+                const selectedRows = users.filter((u) => selectedUserIds.includes(u.id));
+                const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+                return (
+                  <SelectionActionBar
+                    count={selectedUserIds.length}
+                    label="admin dipilih"
+                    singleName={selectedSingle ? `${selectedSingle.fullName} (${selectedSingle.username})` : null}
+                    onClear={() => setSelectedUserIds([])}
+                  >
+                    {selectedSingle ? (
+                      <>
+                        {selectedSingle.isOnline ? (
                           <Button
                             size="sm"
-                            variant="ghost"
-                            onClick={() => setDeleteTarget(u)}
-                            title="Hapus Admin"
+                            variant="secondary"
+                            onClick={() => void handleKick(selectedSingle.id, selectedSingle.fullName)}
                           >
-                            <Trash2 className="h-4 w-4 text-rose-500" />
+                            <ZapOff className="h-3.5 w-3.5" /> Kick Sesi
                           </Button>
-                        </div>
-                      </td>
+                        ) : null}
+                        <Button size="sm" variant="danger" onClick={() => setDeleteTarget(selectedSingle)}>
+                          <Trash2 className="h-3.5 w-3.5" /> Hapus Admin
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={async () => {
+                          if (!confirm(`Hapus ${selectedRows.length} admin terpilih?`)) return;
+                          for (const u of selectedRows) {
+                            await apiFetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
+                          }
+                          setNotice({ type: "success", message: `${selectedRows.length} akun admin dihapus.` });
+                          await load();
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedUserIds.length})
+                      </Button>
+                    )}
+                  </SelectionActionBar>
+                );
+              })()}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={users.length > 0 && users.every((u) => selectedUserIds.includes(u.id))}
+                          onChange={() =>
+                            setSelectedUserIds(
+                              users.length > 0 && users.every((u) => selectedUserIds.includes(u.id))
+                                ? []
+                                : users.map((u) => u.id)
+                            )
+                          }
+                        />
+                      </th>
+                      <th className="px-5 py-3 font-semibold">Nama Lengkap</th>
+                      <th className="px-5 py-3 font-semibold">Username</th>
+                      <th className="px-5 py-3 font-semibold">Role</th>
+                      <th className="px-5 py-3 font-semibold">Status Sesi</th>
+                      <th className="px-5 py-3 font-semibold">Login Terakhir</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {users.map((u) => (
+                      <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-4 py-3.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedUserIds.includes(u.id)}
+                            onChange={() =>
+                              setSelectedUserIds((prev) =>
+                                prev.includes(u.id) ? prev.filter((x) => x !== u.id) : [...prev, u.id]
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="px-5 py-3.5 font-semibold">{u.fullName}</td>
+                        <td className="px-5 py-3.5 font-mono text-xs">{u.username}</td>
+                        <td className="px-5 py-3.5">
+                          <StatusBadge tone="sky">{u.role.name}</StatusBadge>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <StatusBadge tone={u.isOnline ? "emerald" : "slate"}>
+                            {u.isOnline ? "Online" : "Offline"}
+                          </StatusBadge>
+                        </td>
+                        <td className="tabular-nums px-5 py-3.5 text-xs text-slate-500">
+                          {fmtDateTime(u.lastLoginAt)} ({u.lastLoginIp || "-"})
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Surface>
 

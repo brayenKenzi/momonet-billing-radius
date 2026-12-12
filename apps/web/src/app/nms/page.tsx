@@ -20,6 +20,7 @@ import {
   WifiOff
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -220,6 +221,8 @@ export default function NmsPage() {
   const [editingOltId, setEditingOltId] = useState<string | null>(null);
   const [oltForm, setOltForm] = useState(emptyOltForm);
   const [scriptText, setScriptText] = useState<string | null>(null);
+  const [selectedOnuIds, setSelectedOnuIds] = useState<string[]>([]);
+  const [selectedOltIds, setSelectedOltIds] = useState<string[]>([]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -232,6 +235,7 @@ export default function NmsPage() {
       ]);
       setOverview(ov);
       setLocalOlts(olts);
+      setSelectedOltIds([]);
       setNmsUrl(cfg.nmsUrl || "");
       setNmsUsername(cfg.nmsUsername || "");
       setHasNmsPassword(cfg.hasPassword);
@@ -736,22 +740,76 @@ export default function NmsPage() {
               <EmptyState title="Tidak Ada ONU Ditemukan" description="Ubah filter pencarian atau jalankan sinkronisasi NMS." />
             ) : (
               <>
+                {(() => {
+                  const selectedOnus = onuList.items.filter((o) => selectedOnuIds.includes(o.id));
+                  const singleOnu = selectedOnus.length === 1 ? selectedOnus[0] : null;
+                  const singleRowKey = singleOnu
+                    ? `${singleOnu.oltHost}-${singleOnu.onuIndex}-${singleOnu.macAddress}`
+                    : "";
+                  return (
+                    <SelectionActionBar
+                      count={selectedOnuIds.length}
+                      label="ONU dipilih"
+                      singleName={singleOnu ? `${singleOnu.onuName} (${singleOnu.onuIndex})` : null}
+                      onClear={() => setSelectedOnuIds([])}
+                    >
+                      {singleOnu ? (
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => void handleOpenDetail(singleOnu)}>
+                            <Eye className="h-3.5 w-3.5" /> Detail &amp; Sinyal
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={restartingKey === singleRowKey}
+                            onClick={() => void handleRestartOnu(singleOnu)}
+                          >
+                            <RotateCcw className={`h-3.5 w-3.5 ${restartingKey === singleRowKey ? "animate-spin" : ""}`} /> Restart Modem
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={async () => {
+                            for (const o of selectedOnus) {
+                              await handleRestartOnu(o);
+                            }
+                          }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Restart ({selectedOnuIds.length})
+                        </Button>
+                      )}
+                    </SelectionActionBar>
+                  );
+                })()}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                       <tr>
+                        <th className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={onuList.items.length > 0 && onuList.items.every((o) => selectedOnuIds.includes(o.id))}
+                            onChange={() =>
+                              setSelectedOnuIds(
+                                onuList.items.length > 0 && onuList.items.every((o) => selectedOnuIds.includes(o.id))
+                                  ? []
+                                  : onuList.items.map((o) => o.id)
+                              )
+                            }
+                          />
+                        </th>
                         <th className="px-4 py-3 font-semibold">ONU / Index / MAC</th>
                         <th className="px-4 py-3 font-semibold">OLT</th>
                         <th className="px-4 py-3 font-semibold">Status</th>
                         <th className="px-4 py-3 font-semibold">Redaman RX</th>
                         <th className="px-4 py-3 font-semibold">Sesi PPPoE</th>
                         <th className="px-4 py-3 font-semibold">Pelanggan Billing</th>
-                        <th className="px-4 py-3 text-right font-semibold">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {onuList.items.map((onu) => {
-                        const rowKey = `${onu.oltHost}-${onu.onuIndex}-${onu.macAddress}`;
                         const rxTone =
                           onu.rxPower === null
                             ? "text-slate-400"
@@ -762,8 +820,26 @@ export default function NmsPage() {
                                 : "font-semibold text-emerald-600";
                         return (
                           <tr key={onu.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedOnuIds.includes(onu.id)}
+                                onChange={() =>
+                                  setSelectedOnuIds((prev) =>
+                                    prev.includes(onu.id) ? prev.filter((x) => x !== onu.id) : [...prev, onu.id]
+                                  )
+                                }
+                              />
+                            </td>
                             <td className="px-4 py-3">
-                              <div className="font-semibold text-slate-900 dark:text-slate-100">{onu.onuName}</div>
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenDetail(onu)}
+                                className="text-left font-semibold text-teal-700 hover:underline dark:text-teal-300"
+                                title="Klik untuk lihat detail & riwayat sinyal"
+                              >
+                                {onu.onuName}
+                              </button>
                               <div className="font-mono text-[11px] text-slate-500">
                                 {onu.onuIndex} · {onu.macAddress}
                               </div>
@@ -824,22 +900,6 @@ export default function NmsPage() {
                               ) : (
                                 <span className="text-slate-400">-</span>
                               )}
-                            </td>
-                            <td className="px-4 py-3 text-right">
-                              <div className="inline-flex gap-1">
-                                <Button size="sm" variant="secondary" onClick={() => handleOpenDetail(onu)} title="Detail & Riwayat Sinyal">
-                                  <Eye className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  disabled={restartingKey === rowKey}
-                                  onClick={() => handleRestartOnu(onu)}
-                                  title="Restart Modem / ONU"
-                                >
-                                  <RotateCcw className={`h-3.5 w-3.5 ${restartingKey === rowKey ? "animate-spin" : ""}`} />
-                                </Button>
-                              </div>
                             </td>
                           </tr>
                         );
@@ -922,44 +982,119 @@ export default function NmsPage() {
             {localOlts.length === 0 ? (
               <EmptyState title="Belum Ada OLT Terdaftar" description="Tambahkan OLT atau sinkronkan dari NMS." />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                    <tr>
-                      <th className="px-5 py-3 font-semibold">Nama OLT</th>
-                      <th className="px-5 py-3 font-semibold">Vendor / Model</th>
-                      <th className="px-5 py-3 font-semibold">Jenis</th>
-                      <th className="px-5 py-3 font-semibold">IP Remote : Port</th>
-                      <th className="px-5 py-3 font-semibold">Community</th>
-                      <th className="px-5 py-3 text-right font-semibold">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {localOlts.map((o) => (
-                      <tr key={o.id}>
-                        <td className="px-5 py-3 font-semibold">{o.name}</td>
-                        <td className="px-5 py-3 text-xs">{o.vendor} {o.model}</td>
-                        <td className="px-5 py-3"><StatusBadge tone="sky">{o.type}</StatusBadge></td>
-                        <td className="tabular-nums px-5 py-3 font-mono text-xs">{o.remoteIp}:{o.snmpPort}</td>
-                        <td className="px-5 py-3 font-mono text-xs">{o.communityRead}</td>
-                        <td className="px-5 py-3 text-right">
-                          <div className="inline-flex gap-1.5">
-                            <Button size="sm" variant="secondary" onClick={() => handleTestSnmp(o)}>
-                              <Activity className="h-3.5 w-3.5" /> Test SNMP
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={async () => {
-                                const res = await apiFetch<{ script: string }>(`/api/olt/${o.id}/script`);
-                                setScriptText(res.script);
-                              }}
-                            >
-                              <Code2 className="h-3.5 w-3.5" /> Script
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
+              <>
+                {(() => {
+                  const selectedOlts = localOlts.filter((o) => selectedOltIds.includes(o.id));
+                  const singleOlt = selectedOlts.length === 1 ? selectedOlts[0] : null;
+                  const openEditOlt = (o: OltRow) => {
+                    setEditingOltId(o.id);
+                    setOltForm({
+                      name: o.name,
+                      vendor: o.vendor,
+                      model: o.model,
+                      type: o.type,
+                      remoteIp: o.remoteIp,
+                      snmpPort: String(o.snmpPort),
+                      communityRead: o.communityRead,
+                      communityWrite: o.communityWrite ?? "private"
+                    });
+                    setOltModalOpen(true);
+                  };
+                  return (
+                    <SelectionActionBar
+                      count={selectedOltIds.length}
+                      label="OLT dipilih"
+                      singleName={singleOlt?.name}
+                      onClear={() => setSelectedOltIds([])}
+                    >
+                      {singleOlt ? (
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => void handleTestSnmp(singleOlt)}>
+                            <Activity className="h-3.5 w-3.5" /> Test SNMP
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={async () => {
+                              const res = await apiFetch<{ script: string }>(`/api/olt/${singleOlt.id}/script`);
+                              setScriptText(res.script);
+                            }}
+                          >
+                            <Code2 className="h-3.5 w-3.5" /> Script
+                          </Button>
+                          <Button size="sm" variant="secondary" onClick={() => openEditOlt(singleOlt)}>
+                            <Pencil className="h-3.5 w-3.5" /> Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={async () => {
+                              await apiFetch(`/api/olt/${singleOlt.id}`, { method: "DELETE" });
+                              await loadOverview();
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Hapus
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={async () => {
+                            if (!confirm(`Hapus ${selectedOlts.length} OLT terpilih?`)) return;
+                            for (const o of selectedOlts) {
+                              await apiFetch(`/api/olt/${o.id}`, { method: "DELETE" });
+                            }
+                            await loadOverview();
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedOltIds.length})
+                        </Button>
+                      )}
+                    </SelectionActionBar>
+                  );
+                })()}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={localOlts.length > 0 && localOlts.every((o) => selectedOltIds.includes(o.id))}
+                            onChange={() =>
+                              setSelectedOltIds(
+                                localOlts.length > 0 && localOlts.every((o) => selectedOltIds.includes(o.id))
+                                  ? []
+                                  : localOlts.map((o) => o.id)
+                              )
+                            }
+                          />
+                        </th>
+                        <th className="px-5 py-3 font-semibold">Nama OLT</th>
+                        <th className="px-5 py-3 font-semibold">Vendor / Model</th>
+                        <th className="px-5 py-3 font-semibold">Jenis</th>
+                        <th className="px-5 py-3 font-semibold">IP Remote : Port</th>
+                        <th className="px-5 py-3 font-semibold">Community</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {localOlts.map((o) => (
+                        <tr key={o.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              checked={selectedOltIds.includes(o.id)}
+                              onChange={() =>
+                                setSelectedOltIds((prev) =>
+                                  prev.includes(o.id) ? prev.filter((x) => x !== o.id) : [...prev, o.id]
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="px-5 py-3 font-semibold">
+                            <button
+                              type="button"
                               onClick={() => {
                                 setEditingOltId(o.id);
                                 setOltForm({
@@ -974,26 +1109,22 @@ export default function NmsPage() {
                                 });
                                 setOltModalOpen(true);
                               }}
+                              className="text-left text-teal-700 hover:underline dark:text-teal-300"
+                              title="Klik untuk edit OLT"
                             >
-                              <Pencil className="h-4 w-4 text-sky-600" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={async () => {
-                                await apiFetch(`/api/olt/${o.id}`, { method: "DELETE" });
-                                loadOverview();
-                              }}
-                            >
-                              <Trash2 className="h-4 w-4 text-rose-500" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                              {o.name}
+                            </button>
+                          </td>
+                          <td className="px-5 py-3 text-xs">{o.vendor} {o.model}</td>
+                          <td className="px-5 py-3"><StatusBadge tone="sky">{o.type}</StatusBadge></td>
+                          <td className="tabular-nums px-5 py-3 font-mono text-xs">{o.remoteIp}:{o.snmpPort}</td>
+                          <td className="px-5 py-3 font-mono text-xs">{o.communityRead}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </Surface>
         )}

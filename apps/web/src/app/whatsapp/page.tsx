@@ -17,6 +17,7 @@ import {
   Trash2
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -160,6 +161,7 @@ export default function WhatsappPage() {
   const [tab, setTab] = useState<"logs" | "templates">("logs");
   const [logQuery, setLogQuery] = useState("");
   const [logStatus, setLogStatus] = useState("ALL");
+  const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showAllEmojis, setShowAllEmojis] = useState(false);
@@ -191,6 +193,7 @@ export default function WhatsappPage() {
         apiFetch<WaConfigData>("/api/whatsapp/config")
       ]);
       setLogs(l);
+      setSelectedLogIds([]);
       setTemplates(t);
       setDelaySeconds(String(cfg.delaySeconds ?? 3));
       setHasToken(Boolean(cfg.hasFonnteToken));
@@ -475,55 +478,122 @@ export default function WhatsappPage() {
                 description="Kirim pesan uji atau terbitkan tagihan untuk melihat riwayat pengiriman."
               />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                    <tr>
-                      <th className="px-5 py-3 font-semibold">Nomor WA</th>
-                      <th className="px-5 py-3 font-semibold">Pesan</th>
-                      <th className="px-5 py-3 font-semibold">Waktu</th>
-                      <th className="px-5 py-3 font-semibold">Status</th>
-                      <th className="px-5 py-3 text-right font-semibold">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {filteredLogs.map((l) => (
-                      <tr key={l.id}>
-                        <td className="tabular-nums px-5 py-3.5 font-mono text-xs">{l.phone}</td>
-                        <td className="max-w-md px-5 py-3.5 text-xs text-slate-600 dark:text-slate-300">
-                          <div className="line-clamp-2 whitespace-pre-line">{l.message}</div>
-                          {l.errorMsg ? <div className="mt-1 text-[11px] text-rose-500">{l.errorMsg}</div> : null}
-                        </td>
-                        <td className="tabular-nums px-5 py-3.5 text-xs">{fmtDateTime(l.createdAt)}</td>
-                        <td className="px-5 py-3.5">
-                          <StatusBadge tone={l.status === "SENT" ? "emerald" : l.status === "FAILED" ? "rose" : "amber"}>
-                            {l.status}
-                          </StatusBadge>
-                        </td>
-                        <td className="px-5 py-3.5 text-right">
-                          <div className="inline-flex gap-1">
-                            {l.status === "FAILED" ? (
-                              <Button size="sm" variant="secondary" onClick={() => handleRetry(l.id)}>
-                                <RotateCcw className="h-3.5 w-3.5" />
-                              </Button>
-                            ) : null}
+              <>
+                {(() => {
+                  const selectedRows = filteredLogs.filter((l) => selectedLogIds.includes(l.id));
+                  const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+                  const failedSelected = selectedRows.filter((l) => l.status === "FAILED");
+                  return (
+                    <SelectionActionBar
+                      count={selectedLogIds.length}
+                      label="log dipilih"
+                      singleName={selectedSingle?.phone}
+                      onClear={() => setSelectedLogIds([])}
+                    >
+                      {selectedSingle ? (
+                        <>
+                          {selectedSingle.status === "FAILED" ? (
+                            <Button size="sm" variant="secondary" onClick={() => void handleRetry(selectedSingle.id)}>
+                              <RotateCcw className="h-3.5 w-3.5" /> Kirim Ulang
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={async () => {
+                              await apiFetch(`/api/whatsapp/logs/${selectedSingle.id}`, { method: "DELETE" });
+                              await load();
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Hapus
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          {failedSelected.length > 0 ? (
                             <Button
                               size="sm"
-                              variant="ghost"
+                              variant="secondary"
                               onClick={async () => {
-                                await apiFetch(`/api/whatsapp/logs/${l.id}`, { method: "DELETE" });
-                                load();
+                                for (const item of failedSelected) {
+                                  await handleRetry(item.id);
+                                }
                               }}
                             >
-                              <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                              <RotateCcw className="h-3.5 w-3.5" /> Kirim Ulang ({failedSelected.length})
                             </Button>
-                          </div>
-                        </td>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={async () => {
+                              for (const item of selectedRows) {
+                                await apiFetch(`/api/whatsapp/logs/${item.id}`, { method: "DELETE" });
+                              }
+                              await load();
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedLogIds.length})
+                          </Button>
+                        </>
+                      )}
+                    </SelectionActionBar>
+                  );
+                })()}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={filteredLogs.length > 0 && filteredLogs.every((l) => selectedLogIds.includes(l.id))}
+                            onChange={() =>
+                              setSelectedLogIds(
+                                filteredLogs.length > 0 && filteredLogs.every((l) => selectedLogIds.includes(l.id))
+                                  ? []
+                                  : filteredLogs.map((l) => l.id)
+                              )
+                            }
+                          />
+                        </th>
+                        <th className="px-5 py-3 font-semibold">Nomor WA</th>
+                        <th className="px-5 py-3 font-semibold">Pesan</th>
+                        <th className="px-5 py-3 font-semibold">Waktu</th>
+                        <th className="px-5 py-3 font-semibold">Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {filteredLogs.map((l) => (
+                        <tr key={l.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3.5">
+                            <input
+                              type="checkbox"
+                              checked={selectedLogIds.includes(l.id)}
+                              onChange={() =>
+                                setSelectedLogIds((prev) =>
+                                  prev.includes(l.id) ? prev.filter((x) => x !== l.id) : [...prev, l.id]
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="tabular-nums px-5 py-3.5 font-mono text-xs">{l.phone}</td>
+                          <td className="max-w-md px-5 py-3.5 text-xs text-slate-600 dark:text-slate-300">
+                            <div className="line-clamp-2 whitespace-pre-line">{l.message}</div>
+                            {l.errorMsg ? <div className="mt-1 text-[11px] text-rose-500">{l.errorMsg}</div> : null}
+                          </td>
+                          <td className="tabular-nums px-5 py-3.5 text-xs">{fmtDateTime(l.createdAt)}</td>
+                          <td className="px-5 py-3.5">
+                            <StatusBadge tone={l.status === "SENT" ? "emerald" : l.status === "FAILED" ? "rose" : "amber"}>
+                              {l.status}
+                            </StatusBadge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </Surface>
         ) : (

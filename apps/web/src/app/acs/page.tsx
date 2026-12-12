@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Link2, RefreshCw, RotateCcw, RotateCw, Search, Wifi, Zap } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -63,6 +64,7 @@ export default function GenieAcsPage() {
   const [linkTarget, setLinkTarget] = useState<AcsDevice | null>(null);
   const [linkSubId, setLinkSubId] = useState("");
   const [resetTarget, setResetTarget] = useState<AcsDevice | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const load = async () => {
     setLoading(true);
@@ -89,6 +91,7 @@ export default function GenieAcsPage() {
         return true;
       });
       setDevices(filteredDevs);
+      setSelectedIds([]);
       setSubs(subList);
       if (!linkSubId && subList[0]) setLinkSubId(subList[0].id);
     } catch (err) {
@@ -191,86 +194,148 @@ export default function GenieAcsPage() {
           ) : devices.length === 0 ? (
             <EmptyState title="Tidak Ada Perangkat TR-069" description="Belum ada perangkat ONT yang cocok dengan filter." />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 font-semibold">Username PPPoE</th>
-                    <th className="px-4 py-3 font-semibold">SN / Tipe</th>
-                    <th className="px-4 py-3 font-semibold">IP PPPoE / TR069</th>
-                    <th className="px-4 py-3 font-semibold">SSID</th>
-                    <th className="px-4 py-3 font-semibold">RX ONU</th>
-                    <th className="px-4 py-3 font-semibold">Temp / Uptime</th>
-                    <th className="px-4 py-3 font-semibold">Last Inform</th>
-                    <th className="px-4 py-3 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {devices.map((d) => (
-                    <tr key={d.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3">
-                        <StatusBadge tone={d.online ? "emerald" : "rose"}>
-                          {d.online ? "Online" : "Offline"}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs font-semibold text-teal-700 dark:text-teal-300">
-                        {d.pppoeUsername || "-"}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-mono text-xs font-bold">{d.serialNumber}</div>
-                        <div className="text-[11px] text-slate-500">{d.manufacturer} · {d.productClass}</div>
-                      </td>
-                      <td className="tabular-nums px-4 py-3 font-mono text-xs">
-                        <div>{d.pppoeIp || "-"}</div>
-                        <div className="text-[11px] text-slate-500">{d.tr069Ip || "-"}</div>
-                      </td>
-                      <td className="px-4 py-3 text-xs">{d.ssid24 || "-"}</td>
-                      <td className="tabular-nums px-4 py-3">
-                        <StatusBadge tone={rxTone(d.rxPower)}>
-                          {d.rxPower !== null ? `${d.rxPower} dBm` : "-"}
-                        </StatusBadge>
-                      </td>
-                      <td className="tabular-nums px-4 py-3 text-xs">
-                        <div>{d.temperature !== null ? `${d.temperature}°C` : "-"}</div>
-                        <div className="text-[11px] text-slate-500">{formatUptime(d.uptimeSec)}</div>
-                      </td>
-                      <td className="tabular-nums px-4 py-3 text-xs text-slate-500">
-                        {fmtDateTime(d.lastInform)}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex gap-1">
-                          <Button size="sm" variant="secondary" onClick={() => handleAction(d.id, "summon")} title="Summon">
-                            <Zap className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              setWifiTarget(d);
-                              setWifiSsid(d.ssid24 || "");
-                              setWifiPass("");
-                            }}
-                            title="Ubah Wi-Fi"
-                          >
-                            <Wifi className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="secondary" onClick={() => setLinkTarget(d)} title="Tautkan ke Pelanggan">
-                            <Link2 className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="secondary" onClick={() => handleAction(d.id, "reboot")} title="Reboot ONT">
-                            <RotateCw className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="danger" onClick={() => setResetTarget(d)} title="Factory Reset ONT">
-                            <RotateCcw className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </td>
+            <>
+              {(() => {
+                const selectedDevs = devices.filter((d) => selectedIds.includes(d.id));
+                const singleDev = selectedDevs.length === 1 ? selectedDevs[0] : null;
+                return (
+                  <SelectionActionBar
+                    count={selectedIds.length}
+                    label="perangkat ONT dipilih"
+                    singleName={singleDev ? `${singleDev.serialNumber} (${singleDev.pppoeUsername || "-"})` : null}
+                    onClear={() => setSelectedIds([])}
+                  >
+                    {singleDev ? (
+                      <>
+                        <Button size="sm" variant="secondary" onClick={() => void handleAction(singleDev.id, "summon")}>
+                          <Zap className="h-3.5 w-3.5" /> Summon
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setWifiTarget(singleDev);
+                            setWifiSsid(singleDev.ssid24 || "");
+                            setWifiPass("");
+                          }}
+                        >
+                          <Wifi className="h-3.5 w-3.5" /> Ubah Wi-Fi
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => setLinkTarget(singleDev)}>
+                          <Link2 className="h-3.5 w-3.5" /> Tautkan Pelanggan
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => void handleAction(singleDev.id, "reboot")}>
+                          <RotateCw className="h-3.5 w-3.5" /> Reboot ONT
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => setResetTarget(singleDev)}>
+                          <RotateCcw className="h-3.5 w-3.5" /> Factory Reset
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            for (const d of selectedDevs) {
+                              await handleAction(d.id, "summon");
+                            }
+                          }}
+                        >
+                          <Zap className="h-3.5 w-3.5" /> Summon ({selectedIds.length})
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            for (const d of selectedDevs) {
+                              await handleAction(d.id, "reboot");
+                            }
+                          }}
+                        >
+                          <RotateCw className="h-3.5 w-3.5" /> Reboot ({selectedIds.length})
+                        </Button>
+                      </>
+                    )}
+                  </SelectionActionBar>
+                );
+              })()}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={devices.length > 0 && devices.every((d) => selectedIds.includes(d.id))}
+                          onChange={() =>
+                            setSelectedIds(
+                              devices.length > 0 && devices.every((d) => selectedIds.includes(d.id))
+                                ? []
+                                : devices.map((d) => d.id)
+                            )
+                          }
+                        />
+                      </th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                      <th className="px-4 py-3 font-semibold">Username PPPoE</th>
+                      <th className="px-4 py-3 font-semibold">SN / Tipe</th>
+                      <th className="px-4 py-3 font-semibold">IP PPPoE / TR069</th>
+                      <th className="px-4 py-3 font-semibold">SSID</th>
+                      <th className="px-4 py-3 font-semibold">RX ONU</th>
+                      <th className="px-4 py-3 font-semibold">Temp / Uptime</th>
+                      <th className="px-4 py-3 font-semibold">Last Inform</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {devices.map((d) => (
+                      <tr key={d.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(d.id)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id]
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge tone={d.online ? "emerald" : "rose"}>
+                            {d.online ? "Online" : "Offline"}
+                          </StatusBadge>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs font-semibold text-teal-700 dark:text-teal-300">
+                          {d.pppoeUsername || "-"}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-mono text-xs font-bold">{d.serialNumber}</div>
+                          <div className="text-[11px] text-slate-500">{d.manufacturer} · {d.productClass}</div>
+                        </td>
+                        <td className="tabular-nums px-4 py-3 font-mono text-xs">
+                          <div>{d.pppoeIp || "-"}</div>
+                          <div className="text-[11px] text-slate-500">{d.tr069Ip || "-"}</div>
+                        </td>
+                        <td className="px-4 py-3 text-xs">{d.ssid24 || "-"}</td>
+                        <td className="tabular-nums px-4 py-3">
+                          <StatusBadge tone={rxTone(d.rxPower)}>
+                            {d.rxPower !== null ? `${d.rxPower} dBm` : "-"}
+                          </StatusBadge>
+                        </td>
+                        <td className="tabular-nums px-4 py-3 text-xs">
+                          <div>{d.temperature !== null ? `${d.temperature}°C` : "-"}</div>
+                          <div className="text-[11px] text-slate-500">{formatUptime(d.uptimeSec)}</div>
+                        </td>
+                        <td className="tabular-nums px-4 py-3 text-xs text-slate-500">
+                          {fmtDateTime(d.lastInform)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Surface>
       </div>

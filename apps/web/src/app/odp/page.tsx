@@ -9,6 +9,7 @@ const MapPickerModal = dynamic(
   { ssr: false }
 );
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -65,6 +66,7 @@ export default function OdpPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [selectedOdpIds, setSelectedOdpIds] = useState<string[]>([]);
 
   const [odpOpen, setOdpOpen] = useState(false);
   const [editingOdpId, setEditingOdpId] = useState<string | null>(null);
@@ -90,6 +92,7 @@ export default function OdpPage() {
       ]);
       setOdps(p);
       setOdcs(c);
+      setSelectedOdpIds([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat ODP/ODC");
     } finally {
@@ -216,47 +219,107 @@ export default function OdpPage() {
             odps.length === 0 ? (
               <EmptyState title="Belum Ada ODP" description="Tambahkan splitter ODP beserta koordinatnya." />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                    <tr>
-                      <th className="px-5 py-3 font-semibold">Kode ODP</th>
-                      <th className="px-5 py-3 font-semibold">Port (Terisi/Total)</th>
-                      <th className="px-5 py-3 font-semibold">Okupansi</th>
-                      <th className="px-5 py-3 font-semibold">Lokasi</th>
-                      <th className="whitespace-nowrap bg-slate-50 px-5 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
-                        Aksi
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {odps.map((o) => (
-                      <tr key={o.id}>
-                        <td className="px-5 py-3 font-mono text-xs font-bold">{o.code}</td>
-                        <td className="tabular-nums px-5 py-3 font-mono text-xs">
-                          {o.usedPort} / {o.totalPort} (Kosong: {o.freePort})
-                        </td>
-                        <td className="px-5 py-3">
-                          <StatusBadge tone={o.occupancyPct >= 90 ? "rose" : "emerald"}>
-                            {o.occupancyPct}%
-                          </StatusBadge>
-                        </td>
-                        <td className="px-5 py-3 text-xs">{o.location || "-"}</td>
-                        <td className="whitespace-nowrap bg-white px-5 py-3 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
-                          <div className="inline-flex gap-1">
-                            <Button variant="ghost" size="sm" onClick={() => openEditOdp(o)} title="Edit ODP">
-                              <Pencil className="h-4 w-4 text-sky-600" />
-                            </Button>
-                            <Button variant="ghost" size="sm" onClick={() => handleDeleteOdp(o.id)} title="Hapus ODP">
-                              <Trash2 className="h-4 w-4 text-rose-500" />
-                            </Button>
-                          </div>
-                        </td>
+              <>
+                {(() => {
+                  const selectedRows = odps.filter((o) => selectedOdpIds.includes(o.id));
+                  const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+                  return (
+                    <SelectionActionBar
+                      count={selectedOdpIds.length}
+                      label="ODP dipilih"
+                      singleName={selectedSingle?.code}
+                      onClear={() => setSelectedOdpIds([])}
+                    >
+                      {selectedSingle ? (
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => openEditOdp(selectedSingle)}>
+                            <Pencil className="h-3.5 w-3.5" /> Edit ODP
+                          </Button>
+                          <Button size="sm" variant="danger" onClick={() => void handleDeleteOdp(selectedSingle.id)}>
+                            <Trash2 className="h-3.5 w-3.5" /> Hapus
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={async () => {
+                            if (!confirm(`Hapus ${selectedRows.length} ODP terpilih?`)) return;
+                            for (const o of selectedRows) {
+                              await apiFetch(`/api/odp/${o.id}`, { method: "DELETE" });
+                            }
+                            setNotice({ type: "success", message: `${selectedRows.length} ODP dihapus.` });
+                            await load();
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedOdpIds.length})
+                        </Button>
+                      )}
+                    </SelectionActionBar>
+                  );
+                })()}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={odps.length > 0 && odps.every((o) => selectedOdpIds.includes(o.id))}
+                            onChange={() =>
+                              setSelectedOdpIds(
+                                odps.length > 0 && odps.every((o) => selectedOdpIds.includes(o.id))
+                                  ? []
+                                  : odps.map((o) => o.id)
+                              )
+                            }
+                          />
+                        </th>
+                        <th className="px-5 py-3 font-semibold">Kode ODP</th>
+                        <th className="px-5 py-3 font-semibold">Port (Terisi/Total)</th>
+                        <th className="px-5 py-3 font-semibold">Okupansi</th>
+                        <th className="px-5 py-3 font-semibold">Lokasi</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {odps.map((o) => (
+                        <tr key={o.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              checked={selectedOdpIds.includes(o.id)}
+                              onChange={() =>
+                                setSelectedOdpIds((prev) =>
+                                  prev.includes(o.id) ? prev.filter((x) => x !== o.id) : [...prev, o.id]
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="px-5 py-3 font-mono text-xs font-bold">
+                            <button
+                              type="button"
+                              onClick={() => openEditOdp(o)}
+                              className="text-left text-teal-700 hover:underline dark:text-teal-300"
+                              title="Klik untuk edit ODP"
+                            >
+                              {o.code}
+                            </button>
+                          </td>
+                          <td className="tabular-nums px-5 py-3 font-mono text-xs">
+                            {o.usedPort} / {o.totalPort} (Kosong: {o.freePort})
+                          </td>
+                          <td className="px-5 py-3">
+                            <StatusBadge tone={o.occupancyPct >= 90 ? "rose" : "emerald"}>
+                              {o.occupancyPct}%
+                            </StatusBadge>
+                          </td>
+                          <td className="px-5 py-3 text-xs">{o.location || "-"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )
           ) : odcs.length === 0 ? (
             <EmptyState title="Belum Ada ODC" description="Tambahkan kabinet ODC utama." />

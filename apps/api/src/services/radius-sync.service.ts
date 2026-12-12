@@ -229,7 +229,7 @@ export async function getActiveSessionForUser(username: string): Promise<{
 } | null> {
   const pool = getRadiusPool();
   const res = await pool.query(
-    `SELECT nasipaddress::text, acctsessionid, framedipaddress::text
+    `SELECT host(nasipaddress) AS nasipaddress, acctsessionid, host(framedipaddress) AS framedipaddress
      FROM radacct
      WHERE username = $1 AND acctstoptime IS NULL
      ORDER BY acctstarttime DESC
@@ -242,8 +242,8 @@ export async function getActiveSessionForUser(username: string): Promise<{
 export async function listOnlineSessions(limit = 200) {
   const pool = getRadiusPool();
   const res = await pool.query(
-    `SELECT radacctid, acctsessionid, username, nasipaddress::text AS nas_ip,
-            nasportid, framedipaddress::text AS framed_ip, callingstationid AS mac_address,
+    `SELECT radacctid, acctsessionid, username, host(nasipaddress) AS nas_ip,
+            nasportid, host(framedipaddress) AS framed_ip, callingstationid AS mac_address,
             acctstarttime, acctupdatetime, acctsessiontime,
             acctinputoctets, acctoutputoctets
      FROM radacct
@@ -258,8 +258,8 @@ export async function listOnlineSessions(limit = 200) {
 export async function listOfflineSessions(limit = 200) {
   const pool = getRadiusPool();
   const res = await pool.query(
-    `SELECT radacctid, acctsessionid, username, nasipaddress::text AS nas_ip,
-            nasportid, framedipaddress::text AS framed_ip, callingstationid AS mac_address,
+    `SELECT radacctid, acctsessionid, username, host(nasipaddress) AS nas_ip,
+            nasportid, host(framedipaddress) AS framed_ip, callingstationid AS mac_address,
             acctstarttime, acctstoptime, acctsessiontime, acctterminatecause,
             acctinputoctets, acctoutputoctets
      FROM radacct
@@ -267,6 +267,22 @@ export async function listOfflineSessions(limit = 200) {
      ORDER BY acctstoptime DESC
      LIMIT $1`,
     [limit]
+  );
+  return res.rows;
+}
+
+export async function listLatestSessionIps(): Promise<
+  Array<{ username: string; framed_ip: string | null; mac_address: string | null }>
+> {
+  const pool = getRadiusPool();
+  const res = await pool.query(
+    `SELECT DISTINCT ON (username)
+       username,
+       host(framedipaddress) AS framed_ip,
+       callingstationid AS mac_address
+     FROM radacct
+     WHERE framedipaddress IS NOT NULL
+     ORDER BY username, radacctid DESC`
   );
   return res.rows;
 }

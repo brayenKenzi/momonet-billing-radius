@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { CalendarClock, CheckCircle, CreditCard, Layers, MessageCircle, Percent, Plus, Printer, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -51,6 +52,7 @@ export default function InvoiceUnpaidPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [payTarget, setPayTarget] = useState<InvoiceRow | null>(null);
   const [payMethod, setPayMethod] = useState("TUNAI");
@@ -81,6 +83,7 @@ export default function InvoiceUnpaidPage() {
         apiFetch<Array<{ id: string; username: string; customer: { name: string }; profile: { price: number } }>>("/api/subscriptions")
       ]);
       setRows(invs);
+      setSelectedIds([]);
       setChannels(chs);
       setSubs(subList);
       if (!rapelSubId && subList[0]) setRapelSubId(subList[0].id);
@@ -203,6 +206,43 @@ export default function InvoiceUnpaidPage() {
     w.document.close();
   };
 
+  const selectedRows = rows.filter((r) => selectedIds.includes(r.id));
+  const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+  const allSelected = rows.length > 0 && rows.every((r) => selectedIds.includes(r.id));
+
+  const handleBulkPrint = (list: InvoiceRow[]) => {
+    const w = window.open("", "_blank", "width=650,height=700");
+    if (!w) return;
+    const bodyHtml = list
+      .map(
+        (inv) => `<div style="padding:20px;border-bottom:1px dashed #cbd5e1;page-break-inside:avoid;">
+          <h3 style="margin:0 0 6px;">TAGIHAN INTERNET — ${escapeHtml(branding.companyName)}</h3>
+          <p><b>No. Invoice:</b> ${escapeHtml(inv.invoiceNumber)}</p>
+          <p><b>Pelanggan:</b> ${escapeHtml(inv.subscription.customer.name)} (${escapeHtml(inv.subscription.serviceNumber)})</p>
+          <p><b>Paket:</b> ${escapeHtml(inv.subscription.profile.name)} | <b>Jatuh Tempo:</b> ${escapeHtml(fmtDate(inv.dueDate))}</p>
+          <p><b>Subtotal:</b> ${escapeHtml(fmtRp(inv.subtotal))} | <b>Diskon:</b> ${escapeHtml(fmtRp(inv.discount))} | <b>PPN:</b> ${escapeHtml(fmtRp(inv.ppnAmount))}</p>
+          <h4>Total Tagihan: ${escapeHtml(fmtRp(inv.totalAmount))} (${escapeHtml(inv.status)})</h4>
+        </div>`
+      )
+      .join("");
+    w.document.write(`<html><body style="font-family:sans-serif;padding:16px;">${bodyHtml}<script>window.print();</script></body></html>`);
+    w.document.close();
+  };
+
+  const handleBulkRemindWa = async () => {
+    if (selectedRows.length === 0) return;
+    let ok = 0;
+    for (const inv of selectedRows) {
+      try {
+        await apiFetch(`/api/invoices/${inv.id}/remind-wa`, { method: "POST" });
+        ok += 1;
+      } catch {
+        // lanjut baris berikutnya
+      }
+    }
+    setNotice({ type: "success", message: `Tagihan WA untuk ${ok}/${selectedRows.length} invoice masuk antrean Fonnte.` });
+  };
+
   return (
     <AppShell
       title="Invoice Unpaid"
@@ -231,56 +271,133 @@ export default function InvoiceUnpaidPage() {
           ) : rows.length === 0 ? (
             <EmptyState title="Tidak Ada Invoice Unpaid" description="Semua tagihan pelanggan sudah lunas." />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">No. Invoice</th>
-                    <th className="px-4 py-3 font-semibold">Pelanggan</th>
-                    <th className="px-4 py-3 font-semibold">Paket</th>
-                    <th className="px-4 py-3 font-semibold">Jatuh Tempo</th>
-                    <th className="px-4 py-3 font-semibold">Total</th>
-                    <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {rows.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="tabular-nums px-4 py-3 font-mono text-xs font-semibold">{inv.invoiceNumber}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold">{inv.subscription.customer.name}</div>
-                        <div className="tabular-nums font-mono text-xs text-slate-500">{inv.subscription.serviceNumber}</div>
-                      </td>
-                      <td className="px-4 py-3 text-xs">{inv.subscription.profile.name}</td>
-                      <td className="tabular-nums px-4 py-3 text-xs">
-                        <div>{fmtDate(inv.dueDate)}</div>
-                        {inv.dispensationUntil ? <div className="text-[11px] text-amber-600">Disp: {fmtDate(inv.dispensationUntil)}</div> : null}
-                      </td>
-                      <td className="tabular-nums px-4 py-3 font-mono font-bold">
-                        {fmtRp(inv.totalAmount)}
-                        {inv.discount > 0 ? <div className="text-[11px] font-normal text-emerald-600">Diskon: {fmtRp(inv.discount)}</div> : null}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge tone={inv.subscription.status === "ISOLATED" ? "rose" : "amber"}>
-                          {inv.subscription.status === "ISOLATED" ? "ISOLIR" : inv.status}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex flex-wrap justify-end gap-1">
-                          <Button size="sm" onClick={() => setPayTarget(inv)}><CheckCircle className="h-3.5 w-3.5" /> Bayar</Button>
-                          <Button size="sm" variant="secondary" onClick={() => { setTripayResult(null); setTripayOpen(inv); }} title="Tripay"><CreditCard className="h-3.5 w-3.5" /></Button>
-                          <Button size="sm" variant="secondary" onClick={() => { setDiscAmount(String(inv.discount)); setDiscTarget(inv); }} title="Diskon"><Percent className="h-3.5 w-3.5" /></Button>
-                          <Button size="sm" variant="secondary" onClick={() => { setDispDate(new Date().toISOString().slice(0, 10)); setDispTarget(inv); }} title="Dispensasi"><CalendarClock className="h-3.5 w-3.5" /></Button>
-                          <Button size="sm" variant="secondary" onClick={() => handlePrint(inv)} title="Print"><Printer className="h-3.5 w-3.5" /></Button>
-                          <Button size="sm" variant="secondary" onClick={() => handleRemindWa(inv)} title="Tagih WA"><MessageCircle className="h-3.5 w-3.5" /></Button>
-                        </div>
-                      </td>
+            <>
+              <SelectionActionBar
+                count={selectedIds.length}
+                label="invoice dipilih"
+                singleName={selectedSingle ? `${selectedSingle.invoiceNumber} (${selectedSingle.subscription.customer.name})` : null}
+                onClear={() => setSelectedIds([])}
+              >
+                {selectedSingle ? (
+                  <>
+                    <Button size="sm" onClick={() => setPayTarget(selectedSingle)}>
+                      <CheckCircle className="h-3.5 w-3.5" /> Bayar
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setTripayResult(null);
+                        setTripayOpen(selectedSingle);
+                      }}
+                    >
+                      <CreditCard className="h-3.5 w-3.5" /> Tripay
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setDiscAmount(String(selectedSingle.discount));
+                        setDiscTarget(selectedSingle);
+                      }}
+                    >
+                      <Percent className="h-3.5 w-3.5" /> Diskon
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setDispDate(new Date().toISOString().slice(0, 10));
+                        setDispTarget(selectedSingle);
+                      }}
+                    >
+                      <CalendarClock className="h-3.5 w-3.5" /> Dispensasi
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => handlePrint(selectedSingle)}>
+                      <Printer className="h-3.5 w-3.5" /> Print
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => void handleRemindWa(selectedSingle)}>
+                      <MessageCircle className="h-3.5 w-3.5" /> Tagih WA
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={() => handleBulkPrint(selectedRows)}>
+                      <Printer className="h-3.5 w-3.5" /> Print ({selectedIds.length})
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => void handleBulkRemindWa()}>
+                      <MessageCircle className="h-3.5 w-3.5" /> Tagih WA ({selectedIds.length})
+                    </Button>
+                  </>
+                )}
+              </SelectionActionBar>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={() => setSelectedIds(allSelected ? [] : rows.map((r) => r.id))}
+                        />
+                      </th>
+                      <th className="px-4 py-3 font-semibold">No. Invoice</th>
+                      <th className="px-4 py-3 font-semibold">Pelanggan</th>
+                      <th className="px-4 py-3 font-semibold">Paket</th>
+                      <th className="px-4 py-3 font-semibold">Jatuh Tempo</th>
+                      <th className="px-4 py-3 font-semibold">Total</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {rows.map((inv) => (
+                      <tr key={inv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(inv.id)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(inv.id) ? prev.filter((x) => x !== inv.id) : [...prev, inv.id]
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="tabular-nums px-4 py-3 font-mono text-xs font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => setPayTarget(inv)}
+                            className="text-left text-teal-700 hover:underline dark:text-teal-300"
+                            title="Klik untuk bayar invoice"
+                          >
+                            {inv.invoiceNumber}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold">{inv.subscription.customer.name}</div>
+                          <div className="tabular-nums font-mono text-xs text-slate-500">{inv.subscription.serviceNumber}</div>
+                        </td>
+                        <td className="px-4 py-3 text-xs">{inv.subscription.profile.name}</td>
+                        <td className="tabular-nums px-4 py-3 text-xs">
+                          <div>{fmtDate(inv.dueDate)}</div>
+                          {inv.dispensationUntil ? <div className="text-[11px] text-amber-600">Disp: {fmtDate(inv.dispensationUntil)}</div> : null}
+                        </td>
+                        <td className="tabular-nums px-4 py-3 font-mono font-bold">
+                          {fmtRp(inv.totalAmount)}
+                          {inv.discount > 0 ? <div className="text-[11px] font-normal text-emerald-600">Diskon: {fmtRp(inv.discount)}</div> : null}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge tone={inv.subscription.status === "ISOLATED" ? "rose" : "amber"}>
+                            {inv.subscription.status === "ISOLATED" ? "ISOLIR" : inv.status}
+                          </StatusBadge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Surface>
       </div>

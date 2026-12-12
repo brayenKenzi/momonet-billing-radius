@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Ban, CheckCircle2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -216,6 +217,8 @@ export default function ProfilesPage() {
   }, [rows, tierFilter, mediaFilter, statusFilter, search]);
 
   const allSelected = filtered.length > 0 && filtered.every((p) => selectedIds.includes(p.id));
+  const selectedSingle =
+    selectedIds.length === 1 ? rows.find((p) => p.id === selectedIds[0]) || null : null;
 
   return (
     <AppShell
@@ -232,17 +235,6 @@ export default function ProfilesPage() {
 
         <Surface className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value=""
-              onChange={(e) => void handleBulk(e.target.value)}
-              disabled={selectedIds.length === 0}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">MENU ({selectedIds.length} dipilih)</option>
-              <option value="SET_ACTIVE">SET AKTIF</option>
-              <option value="SET_INACTIVE">NON AKTIF</option>
-              <option value="DELETE">HAPUS</option>
-            </select>
             <Select value={tierFilter} onChange={(e) => setTierFilter(e.target.value)} className="w-36">
               <option value="ALL">Semua Tipe</option>
               <option value="RUMAHAN">Rumahan</option>
@@ -294,7 +286,62 @@ export default function ProfilesPage() {
               }
             />
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <SelectionActionBar
+                count={selectedIds.length}
+                label="profile dipilih"
+                singleName={selectedSingle?.name}
+                onClear={() => setSelectedIds([])}
+              >
+                {selectedSingle ? (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={() => openEdit(selectedSingle)}>
+                      <Pencil className="h-3.5 w-3.5" /> Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={selectedSingle.isActive ? "secondary" : "primary"}
+                      onClick={() =>
+                        void handleBulk(selectedSingle.isActive ? "SET_INACTIVE" : "SET_ACTIVE")
+                      }
+                    >
+                      {selectedSingle.isActive ? (
+                        <>
+                          <Ban className="h-3.5 w-3.5 text-amber-500" /> Nonaktifkan
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Aktifkan
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => void handleDelete(selectedSingle)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button size="sm" variant="primary" onClick={() => void handleBulk("SET_ACTIVE")}>
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Aktifkan ({selectedIds.length})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleBulk("SET_INACTIVE")}
+                    >
+                      <Ban className="h-3.5 w-3.5 text-amber-500" /> Nonaktifkan ({selectedIds.length})
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={() => void handleBulk("DELETE")}>
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedIds.length})
+                    </Button>
+                  </>
+                )}
+              </SelectionActionBar>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                   <tr>
@@ -315,9 +362,6 @@ export default function ProfilesPage() {
                     <th className="px-3 py-3 font-semibold">Komisi</th>
                     <th className="px-3 py-3 font-semibold">Harga</th>
                     <th className="px-3 py-3 font-semibold">Pelanggan</th>
-                    <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
-                      Aksi
-                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -335,13 +379,18 @@ export default function ProfilesPage() {
                         />
                       </td>
                       <td className="px-3 py-3">
-                        <div className="flex items-center gap-2 font-bold">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(p)}
+                          className="flex items-center gap-2 text-left font-bold text-teal-700 hover:underline dark:text-teal-300"
+                          title="Klik untuk edit profile"
+                        >
                           <span
-                            className="inline-block h-3 w-3 rounded-full"
+                            className="inline-block h-3 w-3 shrink-0 rounded-full"
                             style={{ backgroundColor: sanitizeHexColor(p.color) }}
                           />
                           <span>{p.name}</span>
-                        </div>
+                        </button>
                         {!p.isActive ? <StatusBadge tone="rose">Nonaktif</StatusBadge> : null}
                       </td>
                       <td className="px-3 py-3">
@@ -367,21 +416,12 @@ export default function ProfilesPage() {
                       <td className="tabular-nums px-3 py-3">
                         <StatusBadge tone="sky">{p._count?.subscriptions ?? 0}</StatusBadge>
                       </td>
-                      <td className="whitespace-nowrap bg-white px-3 py-3 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
-                        <div className="inline-flex gap-1">
-                          <Button variant="secondary" size="sm" onClick={() => openEdit(p)} title="Edit">
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button variant="ghost" size="sm" onClick={() => handleDelete(p)} title="Hapus">
-                            <Trash2 className="h-4 w-4 text-rose-500" />
-                          </Button>
-                        </div>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Surface>
       </div>

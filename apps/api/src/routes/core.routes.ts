@@ -7,8 +7,10 @@ import { resolveTenantByHost } from "../lib/tenant-host";
 import { createRateLimiter } from "../lib/rate-limit";
 import {
   closeStaleSession,
+  ensureIsolirRadiusGroup,
   getActiveSessionForUser,
   getServiceRadiusGroupKey,
+  listLatestSessionIps,
   listOfflineSessions,
   listOnlineSessions,
   removeNasFromRadius,
@@ -41,6 +43,13 @@ import {
   isExternalVpnConnection
 } from "../services/router-network.service";
 import { syncAllRoutersSnmp, syncRouterSnmpById } from "../services/mikrotik-snmp.service";
+
+function normalizeRadiusKeys(username: string): string[] {
+  const clean = username.trim().toLowerCase();
+  if (!clean) return [];
+  const base = clean.split("@")[0];
+  return base && base !== clean ? [clean, base] : [clean];
+}
 
 export function escapeMikrotikString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, " ");
@@ -865,8 +874,15 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       prisma.subscription.findMany({ where: { tenantId }, select: { username: true } }),
       listOnlineSessions(10000).catch(() => [])
     ]);
-    const subSet = new Set(subUsernames.map((s) => s.username));
-    const online = onlineSessions.filter((s) => subSet.has(s.username)).length;
+    const subSet = new Set<string>();
+    for (const s of subUsernames) {
+      for (const k of normalizeRadiusKeys(s.username)) {
+        subSet.add(k);
+      }
+    }
+    const online = onlineSessions.filter((s) =>
+      normalizeRadiusKeys(s.username).some((k) => subSet.has(k))
+    ).length;
     return { total, psbThisMonth, inactive, isolated, online };
   });
 
@@ -980,25 +996,41 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       ];
     }
 
-    const [rows, onlineSessions] = await Promise.all([
+    const [rows, onlineSessions, latestSessionIps] = await Promise.all([
       prisma.subscription.findMany({
         where,
         include: { customer: true, nas: true, profile: true, region: true, mitra: true },
         orderBy: { serviceNumber: "desc" }
       }),
-      listOnlineSessions(10000).catch(() => [])
+      listOnlineSessions(10000).catch(() => []),
+      listLatestSessionIps().catch(() => [])
     ]);
 
-    const onlineMap = new Map(onlineSessions.map((s) => [s.username, s]));
+    const onlineMap = new Map<string, (typeof onlineSessions)[number]>();
+    for (const s of onlineSessions) {
+      for (const k of normalizeRadiusKeys(s.username)) {
+        if (!onlineMap.has(k)) onlineMap.set(k, s);
+      }
+    }
+
+    const latestIpMap = new Map<string, (typeof latestSessionIps)[number]>();
+    for (const item of latestSessionIps) {
+      for (const k of normalizeRadiusKeys(item.username)) {
+        if (!latestIpMap.has(k)) latestIpMap.set(k, item);
+      }
+    }
+
     return rows.map((r) => {
-      const sess = onlineMap.get(r.username);
+      const keys = normalizeRadiusKeys(r.username);
+      const sess = keys.map((k) => onlineMap.get(k)).find(Boolean);
+      const latest = keys.map((k) => latestIpMap.get(k)).find(Boolean);
       return {
         ...r,
         passwordEnc: undefined,
         passwordMasked: "•••••••••••",
         isOnline: Boolean(sess),
-        activeIp: sess?.framed_ip || r.staticIp || null,
-        activeMac: sess?.mac_address || r.macAddress || null
+        activeIp: sess?.framed_ip || r.staticIp || latest?.framed_ip || null,
+        activeMac: sess?.mac_address || r.macAddress || latest?.mac_address || null
       };
     });
   });

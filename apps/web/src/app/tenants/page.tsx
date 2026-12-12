@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Building2, LogIn, Pencil, Plus, Server, Trash2, Users } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -49,6 +50,7 @@ export default function TenantsPage() {
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [form, setForm] = useState({
     code: "",
@@ -75,6 +77,7 @@ export default function TenantsPage() {
     setError(null);
     try {
       setRows(await apiFetch<TenantRow[]>("/api/tenants"));
+      setSelectedIds([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat daftar akun RADIUS / Site");
     } finally {
@@ -259,33 +262,104 @@ export default function TenantsPage() {
               }
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Nama Site / ISP</th>
-                    <th className="px-4 py-3 font-semibold">Pemilik / Kontak</th>
-                    <th className="px-4 py-3 font-semibold">Paket &amp; Kuota</th>
-                    <th className="px-4 py-3 font-semibold">Statistik Penggunaan</th>
-                    <th className="px-4 py-3 font-semibold">Biaya Sewa / Masa Aktif</th>
-                    <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="whitespace-nowrap bg-slate-50 px-4 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
-                      Aksi
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {rows.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
-                          <Building2 className="h-4 w-4 text-teal-600" />
-                          <span>{t.name}</span>
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                          Kode: {t.code} {t.domain ? `· ${t.domain}` : ""}
-                        </div>
-                      </td>
+            <>
+              {(() => {
+                const selectedRows = rows.filter((t) => selectedIds.includes(t.id));
+                const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+                const deletableRows = selectedRows.filter((t) => t.id !== "default");
+                return (
+                  <SelectionActionBar
+                    count={selectedIds.length}
+                    label="site dipilih"
+                    singleName={selectedSingle?.name}
+                    onClear={() => setSelectedIds([])}
+                  >
+                    {selectedSingle ? (
+                      <>
+                        <Button size="sm" variant="secondary" onClick={() => enterSite(selectedSingle.id)}>
+                          <LogIn className="h-3.5 w-3.5" /> Masuk
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => openEdit(selectedSingle)}>
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </Button>
+                        {selectedSingle.id !== "default" ? (
+                          <Button size="sm" variant="danger" onClick={() => void handleDelete(selectedSingle)}>
+                            <Trash2 className="h-3.5 w-3.5" /> Hapus
+                          </Button>
+                        ) : null}
+                      </>
+                    ) : deletableRows.length > 0 ? (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={async () => {
+                          if (!confirm(`Hapus ${deletableRows.length} site terpilih?`)) return;
+                          for (const t of deletableRows) {
+                            await apiFetch(`/api/tenants/${t.id}`, { method: "DELETE" });
+                          }
+                          setNotice({ type: "success", message: `${deletableRows.length} site dihapus.` });
+                          await load();
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus ({deletableRows.length})
+                      </Button>
+                    ) : null}
+                  </SelectionActionBar>
+                );
+              })()}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={rows.length > 0 && rows.every((t) => selectedIds.includes(t.id))}
+                          onChange={() =>
+                            setSelectedIds(
+                              rows.length > 0 && rows.every((t) => selectedIds.includes(t.id))
+                                ? []
+                                : rows.map((t) => t.id)
+                            )
+                          }
+                        />
+                      </th>
+                      <th className="px-4 py-3 font-semibold">Nama Site / ISP</th>
+                      <th className="px-4 py-3 font-semibold">Pemilik / Kontak</th>
+                      <th className="px-4 py-3 font-semibold">Paket &amp; Kuota</th>
+                      <th className="px-4 py-3 font-semibold">Statistik Penggunaan</th>
+                      <th className="px-4 py-3 font-semibold">Biaya Sewa / Masa Aktif</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {rows.map((t) => (
+                      <tr key={t.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-3 py-3.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(t.id)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(t.id) ? prev.filter((x) => x !== t.id) : [...prev, t.id]
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(t)}
+                            className="flex items-center gap-2 text-left font-bold text-teal-700 hover:underline dark:text-teal-300"
+                            title="Klik untuk edit site"
+                          >
+                            <Building2 className="h-4 w-4 text-teal-600" />
+                            <span>{t.name}</span>
+                          </button>
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                            Kode: {t.code} {t.domain ? `· ${t.domain}` : ""}
+                          </div>
+                        </td>
                       <td className="px-4 py-3.5">
                         <div className="font-medium">{t.ownerName || "-"}</div>
                         <div className="font-mono text-[11px] text-slate-500">{t.ownerPhone || "-"}</div>
@@ -322,31 +396,12 @@ export default function TenantsPage() {
                           {t.isActive ? "AKTIF" : "SUSPEND"}
                         </StatusBadge>
                       </td>
-                      <td className="whitespace-nowrap bg-white px-4 py-3.5 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => enterSite(t.id)}
-                            title="Kelola dashboard billing site ini"
-                          >
-                            <LogIn className="h-3.5 w-3.5" /> Masuk
-                          </Button>
-                          <Button size="sm" variant="secondary" onClick={() => openEdit(t)} title="Edit">
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          {t.id !== "default" ? (
-                            <Button size="sm" variant="ghost" onClick={() => handleDelete(t)} title="Hapus">
-                              <Trash2 className="h-4 w-4 text-rose-500" />
-                            </Button>
-                          ) : null}
-                        </div>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Surface>
       </div>

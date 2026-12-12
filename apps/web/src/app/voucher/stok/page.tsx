@@ -14,6 +14,7 @@ import {
   Unlock
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -450,63 +451,40 @@ export default function VoucherStokPage() {
             />
           ) : (
             <>
-              {/* Bar Aksi Cepat di Atas Tabel (Responsif Mobile, tanpa menutupi voucher) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span
-                    className={`inline-flex items-center rounded-lg px-2.5 py-1 font-semibold ${
-                      selectedIds.length > 0
-                        ? "bg-teal-600 text-white"
-                        : "bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                    }`}
+              {/* Bar Aksi Cepat di Atas Tabel (Muncul hanya saat ada voucher dicentang) */}
+              <SelectionActionBar
+                count={selectedIds.length}
+                label="voucher dipilih"
+                singleName={selectedSingle?.username}
+                onClear={() => setSelectedIds([])}
+              >
+                <Button size="sm" variant="secondary" onClick={handlePrint}>
+                  <Printer className="h-3.5 w-3.5" /> Print ({selectedIds.length})
+                </Button>
+                {selectedSingle ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => handleToggleLock(selectedSingle)}
                   >
-                    {selectedIds.length > 0
-                      ? `${selectedIds.length} voucher dipilih`
-                      : "Centang voucher untuk aksi cepat"}
-                  </span>
-                  {selectedSingle ? (
-                    <span className="font-mono font-semibold text-teal-700 dark:text-teal-300">
-                      {selectedSingle.username}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button size="sm" variant="secondary" onClick={handlePrint}>
-                    <Printer className="h-3.5 w-3.5" /> Print ({selectedIds.length || Math.min(rows.length, 40)})
+                    {selectedSingle.macLocked ? (
+                      <>
+                        <Lock className="h-3.5 w-3.5 text-amber-500" /> Buka Kunci MAC
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="h-3.5 w-3.5" /> Kunci MAC
+                      </>
+                    )}
                   </Button>
-                  {selectedSingle ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleToggleLock(selectedSingle)}
-                    >
-                      {selectedSingle.macLocked ? (
-                        <>
-                          <Lock className="h-3.5 w-3.5 text-amber-500" /> Buka Kunci MAC
-                        </>
-                      ) : (
-                        <>
-                          <Unlock className="h-3.5 w-3.5" /> Kunci MAC
-                        </>
-                      )}
-                    </Button>
-                  ) : null}
-                  {selectedIds.length > 0 ? (
-                    <>
-                      <Button size="sm" variant="secondary" onClick={() => setRouterSwapOpen(true)}>
-                        <Router className="h-3.5 w-3.5" /> Ganti Router ({selectedIds.length})
-                      </Button>
-                      <Button size="sm" variant="danger" onClick={handleBulkDelete}>
-                        <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedIds.length})
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>
-                        Batal Pilih
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
+                ) : null}
+                <Button size="sm" variant="secondary" onClick={() => setRouterSwapOpen(true)}>
+                  <Router className="h-3.5 w-3.5" /> Ganti Router ({selectedIds.length})
+                </Button>
+                <Button size="sm" variant="danger" onClick={handleBulkDelete}>
+                  <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedIds.length})
+                </Button>
+              </SelectionActionBar>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -526,9 +504,6 @@ export default function VoucherStokPage() {
                       <th className="px-3 py-3 font-semibold">Router</th>
                       <th className="px-3 py-3 font-semibold">Kunci MAC</th>
                       <th className="px-3 py-3 font-semibold">Tgl Buat</th>
-                      <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
-                        Aksi
-                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -563,25 +538,6 @@ export default function VoucherStokPage() {
                         </td>
                         <td className="tabular-nums whitespace-nowrap px-3 py-3 text-slate-500">
                           {fmtDateTime(v.createdAt)}
-                        </td>
-                        <td className="whitespace-nowrap bg-white px-3 py-3 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
-                          <div className="inline-flex gap-1">
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => handleToggleLock(v)}
-                              title={v.macLocked ? "Buka Kunci MAC" : "Kunci MAC Pertama"}
-                            >
-                              {v.macLocked ? (
-                                <Lock className="h-3.5 w-3.5 text-amber-500" />
-                              ) : (
-                                <Unlock className="h-3.5 w-3.5" />
-                              )}
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => handleDelete(v)} title="Hapus">
-                              <Trash2 className="h-4 w-4 text-rose-500" />
-                            </Button>
-                          </div>
                         </td>
                       </tr>
                     ))}

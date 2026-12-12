@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Copy, ExternalLink, Globe, ImagePlus, MapPin, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import { BrandMark } from "@/components/BrandMark";
 import {
   BannerNotice,
@@ -108,6 +109,8 @@ export default function SettingPage() {
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [sites, setSites] = useState<SubdomainSiteRow[]>([]);
   const [saasOrders, setSaasOrders] = useState<SaasOrderRow[]>([]);
+  const [selectedSiteIds, setSelectedSiteIds] = useState<string[]>([]);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [siteBusy, setSiteBusy] = useState(false);
   const [newSite, setNewSite] = useState({
     code: "",
@@ -137,6 +140,8 @@ export default function SettingPage() {
         ]);
         setSites(tenantList);
         setSaasOrders(orderList);
+        setSelectedSiteIds([]);
+        setSelectedOrderIds([]);
       }
       setForm({
         ...s,
@@ -599,14 +604,54 @@ export default function SettingPage() {
 
                       {sites.length > 0 ? (
                         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                          {(() => {
+                            const selectedSites = sites.filter((s) => selectedSiteIds.includes(s.id));
+                            const deletableSites = selectedSites.filter((s) => s.id !== "default");
+                            const singleSite = selectedSites.length === 1 ? selectedSites[0] : null;
+                            return (
+                              <SelectionActionBar
+                                count={selectedSiteIds.length}
+                                label="site dipilih"
+                                singleName={singleSite?.name}
+                                onClear={() => setSelectedSiteIds([])}
+                              >
+                                {deletableSites.length > 0 ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="danger"
+                                    onClick={async () => {
+                                      for (const s of deletableSites) {
+                                        await handleDeleteSite(s);
+                                      }
+                                    }}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" /> Hapus Site ({deletableSites.length})
+                                  </Button>
+                                ) : null}
+                              </SelectionActionBar>
+                            );
+                          })()}
                           <table className="w-full text-left text-xs">
                             <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                               <tr>
+                                <th className="px-3 py-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={sites.length > 0 && sites.every((s) => selectedSiteIds.includes(s.id))}
+                                    onChange={() =>
+                                      setSelectedSiteIds(
+                                        sites.length > 0 && sites.every((s) => selectedSiteIds.includes(s.id))
+                                          ? []
+                                          : sites.map((s) => s.id)
+                                      )
+                                    }
+                                  />
+                                </th>
                                 <th className="px-3 py-2.5 font-semibold">Nama Site</th>
                                 <th className="px-3 py-2.5 font-semibold">Subdomain</th>
                                 <th className="px-3 py-2.5 font-semibold">Statistik</th>
                                 <th className="px-3 py-2.5 font-semibold">Status</th>
-                                <th className="px-3 py-2.5 text-right font-semibold">Aksi</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -617,7 +662,18 @@ export default function SettingPage() {
                                     ? `billing.${form.saasBaseDomain || "adtradius.my.id"}`
                                     : `${site.code}.${form.saasBaseDomain || "adtradius.my.id"}`);
                                 return (
-                                  <tr key={site.id}>
+                                  <tr key={site.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                                    <td className="px-3 py-2.5">
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedSiteIds.includes(site.id)}
+                                        onChange={() =>
+                                          setSelectedSiteIds((prev) =>
+                                            prev.includes(site.id) ? prev.filter((x) => x !== site.id) : [...prev, site.id]
+                                          )
+                                        }
+                                      />
+                                    </td>
                                     <td className="px-3 py-2.5 font-semibold text-slate-900 dark:text-slate-100">
                                       {site.name}
                                     </td>
@@ -647,21 +703,6 @@ export default function SettingPage() {
                                         {site.isActive ? "AKTIF" : "NONAKTIF"}
                                       </span>
                                     </td>
-                                    <td className="px-3 py-2.5 text-right">
-                                      {site.id !== "default" ? (
-                                        <Button
-                                          type="button"
-                                          size="sm"
-                                          variant="ghost"
-                                          onClick={() => handleDeleteSite(site)}
-                                          title="Hapus Site"
-                                        >
-                                          <Trash2 className="h-4 w-4 text-rose-500" />
-                                        </Button>
-                                      ) : (
-                                        <span className="text-[11px] text-slate-400">Utama</span>
-                                      )}
-                                    </td>
                                   </tr>
                                 );
                               })}
@@ -676,19 +717,69 @@ export default function SettingPage() {
                             Pesanan Pendaftaran Subdomain Otomatis ({saasOrders.length})
                           </h4>
                           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                            {(() => {
+                              const selectedOrders = saasOrders.filter((o) => selectedOrderIds.includes(o.id));
+                              const pendingOrders = selectedOrders.filter((o) => o.status !== "PAID");
+                              const singleOrder = selectedOrders.length === 1 ? selectedOrders[0] : null;
+                              return (
+                                <SelectionActionBar
+                                  count={selectedOrderIds.length}
+                                  label="pesanan dipilih"
+                                  singleName={singleOrder ? `${singleOrder.orderCode} (${singleOrder.ispName})` : null}
+                                  onClear={() => setSelectedOrderIds([])}
+                                >
+                                  {pendingOrders.length > 0 ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={async () => {
+                                        for (const ord of pendingOrders) {
+                                          await handleConfirmSaasOrder(ord);
+                                        }
+                                      }}
+                                    >
+                                      Konfirmasi Lunas &amp; Aktifkan ({pendingOrders.length})
+                                    </Button>
+                                  ) : null}
+                                </SelectionActionBar>
+                              );
+                            })()}
                             <table className="w-full text-left text-xs">
                               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                                 <tr>
+                                  <th className="px-3 py-2.5">
+                                    <input
+                                      type="checkbox"
+                                      checked={saasOrders.length > 0 && saasOrders.every((o) => selectedOrderIds.includes(o.id))}
+                                      onChange={() =>
+                                        setSelectedOrderIds(
+                                          saasOrders.length > 0 && saasOrders.every((o) => selectedOrderIds.includes(o.id))
+                                            ? []
+                                            : saasOrders.map((o) => o.id)
+                                        )
+                                      }
+                                    />
+                                  </th>
                                   <th className="px-3 py-2.5 font-semibold">Order</th>
                                   <th className="px-3 py-2.5 font-semibold">ISP &amp; Subdomain</th>
                                   <th className="px-3 py-2.5 font-semibold">Paket / Nominal</th>
                                   <th className="px-3 py-2.5 font-semibold">Status</th>
-                                  <th className="px-3 py-2.5 text-right font-semibold">Aksi</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                                 {saasOrders.map((ord) => (
-                                  <tr key={ord.id}>
+                                  <tr key={ord.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                                    <td className="px-3 py-2.5">
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedOrderIds.includes(ord.id)}
+                                        onChange={() =>
+                                          setSelectedOrderIds((prev) =>
+                                            prev.includes(ord.id) ? prev.filter((x) => x !== ord.id) : [...prev, ord.id]
+                                          )
+                                        }
+                                      />
+                                    </td>
                                     <td className="px-3 py-2.5 font-mono text-[11px] font-semibold">
                                       {ord.orderCode}
                                     </td>
@@ -714,21 +805,6 @@ export default function SettingPage() {
                                       >
                                         {ord.status}
                                       </span>
-                                    </td>
-                                    <td className="px-3 py-2.5 text-right">
-                                      {ord.status !== "PAID" ? (
-                                        <Button
-                                          type="button"
-                                          size="sm"
-                                          onClick={() => handleConfirmSaasOrder(ord)}
-                                        >
-                                          Konfirmasi Lunas &amp; Aktifkan
-                                        </Button>
-                                      ) : (
-                                        <span className="text-[11px] font-semibold text-emerald-600">
-                                          Aktif
-                                        </span>
-                                      )}
                                     </td>
                                   </tr>
                                 ))}

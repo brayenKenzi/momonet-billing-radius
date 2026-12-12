@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Info, Pencil, Plus, Search, Trash2, Users } from "lucide-react";
+import { Ban, CheckCircle2, Info, Pencil, Plus, Search, Trash2, Users } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -268,6 +269,8 @@ export default function MitraPage() {
   }, [rows, search, pageSize]);
 
   const allSelected = filtered.length > 0 && filtered.every((r) => selectedIds.includes(r.id));
+  const selectedSingle =
+    selectedIds.length === 1 ? rows.find((r) => r.id === selectedIds[0]) || null : null;
 
   return (
     <AppShell
@@ -300,21 +303,6 @@ export default function MitraPage() {
 
         <Surface className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={bulkAction}
-              onChange={(e) => {
-                setBulkAction(e.target.value);
-                void handleBulk(e.target.value);
-              }}
-              disabled={selectedIds.length === 0}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">MENU ({selectedIds.length} dipilih)</option>
-              <option value="SET_ACTIVE">SET AKTIF</option>
-              <option value="SET_INACTIVE">NON AKTIF</option>
-              <option value="DELETE">HAPUS</option>
-            </select>
-
             <select
               value={String(pageSize)}
               onChange={(e) => setPageSize(Number(e.target.value))}
@@ -354,7 +342,62 @@ export default function MitraPage() {
               }
             />
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <SelectionActionBar
+                count={selectedIds.length}
+                label="mitra dipilih"
+                singleName={selectedSingle?.name}
+                onClear={() => setSelectedIds([])}
+              >
+                {selectedSingle ? (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={() => openEdit(selectedSingle)}>
+                      <Pencil className="h-3.5 w-3.5" /> Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={selectedSingle.isActive ? "secondary" : "primary"}
+                      onClick={() =>
+                        void handleBulk(selectedSingle.isActive ? "SET_INACTIVE" : "SET_ACTIVE")
+                      }
+                    >
+                      {selectedSingle.isActive ? (
+                        <>
+                          <Ban className="h-3.5 w-3.5 text-amber-500" /> Nonaktifkan
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Aktifkan
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => void handleDelete(selectedSingle)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button size="sm" variant="primary" onClick={() => void handleBulk("SET_ACTIVE")}>
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Aktifkan ({selectedIds.length})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleBulk("SET_INACTIVE")}
+                    >
+                      <Ban className="h-3.5 w-3.5 text-amber-500" /> Nonaktifkan ({selectedIds.length})
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={() => void handleBulk("DELETE")}>
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedIds.length})
+                    </Button>
+                  </>
+                )}
+              </SelectionActionBar>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                   <tr>
@@ -379,9 +422,6 @@ export default function MitraPage() {
                     <th className="px-3 py-3 font-semibold">Kode Unik</th>
                     <th className="px-3 py-3 font-semibold">Komisi</th>
                     <th className="px-3 py-3 font-semibold">Last Login</th>
-                    <th className="whitespace-nowrap bg-slate-50 px-3 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
-                      Aksi
-                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -409,7 +449,14 @@ export default function MitraPage() {
                         </StatusBadge>
                       </td>
                       <td className="px-3 py-3">
-                        <div className="font-bold text-slate-900 dark:text-slate-100">{m.name}</div>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(m)}
+                          className="text-left font-bold text-teal-700 hover:underline dark:text-teal-300"
+                          title="Klik untuk edit data mitra"
+                        >
+                          {m.name}
+                        </button>
                         <div className="font-mono text-[11px] text-slate-500">
                           {m.username ? `@${m.username}` : "-"} · Gabung {fmtDate(m.joinedAt)}
                         </div>
@@ -449,21 +496,12 @@ export default function MitraPage() {
                         <div>{m.lastLoginAt ? fmtDateTime(m.lastLoginAt) : "Belum login"}</div>
                         {m.lastLoginIp ? <div className="font-mono">{m.lastLoginIp}</div> : null}
                       </td>
-                      <td className="whitespace-nowrap bg-white px-3 py-3 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
-                        <div className="inline-flex items-center gap-1">
-                          <Button size="sm" variant="secondary" onClick={() => openEdit(m)} title="Edit Mitra">
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => handleDelete(m)} title="Hapus">
-                            <Trash2 className="h-4 w-4 text-rose-500" />
-                          </Button>
-                        </div>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Surface>
       </div>

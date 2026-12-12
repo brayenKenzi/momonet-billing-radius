@@ -78,7 +78,7 @@ interface SubRow {
   note: string | null;
   customer: { name: string; phone: string };
   nas: { id: string; name: string };
-  profile: { id: string; name: string; price: number; tierType?: string; mediaType?: string };
+  profile: { id: string; name: string; color?: string; price: number; tierType?: string; mediaType?: string };
   region: { id: string; name: string } | null;
   mitra: { id: string; name: string } | null;
 }
@@ -180,9 +180,16 @@ function generateStrongSecret(len = 10): string {
   return out;
 }
 
+function sanitizeHexColor(raw: string | null | undefined, fallback = "#0284c7"): string {
+  if (raw && /^#[0-9a-fA-F]{6}$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  return fallback;
+}
+
 function sanitizeHttpUrl(ip: string | null | undefined): string | null {
   if (!ip) return null;
-  const clean = ip.trim();
+  const clean = ip.trim().replace(/\/\d+$/, "");
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(clean)) return `http://${clean}/`;
   return null;
 }
@@ -228,6 +235,7 @@ export default function LanggananPage() {
   // Modals
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const [editingActiveIp, setEditingActiveIp] = useState<string | null>(null);
   const [originalProfileId, setOriginalProfileId] = useState<string | null>(null);
   const [planChangeMode, setPlanChangeMode] = useState<"PRORATA_NOW" | "NEXT_CYCLE_ONLY" | "FULL_NEW_INVOICE">("PRORATA_NOW");
   const [sendCoaOnProfileChange, setSendCoaOnProfileChange] = useState(true);
@@ -397,6 +405,7 @@ export default function LanggananPage() {
 
   const openAdd = () => {
     setEditId(null);
+    setEditingActiveIp(null);
     setOriginalProfileId(null);
     setPlanChangeMode("PRORATA_NOW");
     setSendCoaOnProfileChange(true);
@@ -432,6 +441,7 @@ export default function LanggananPage() {
 
   const openEdit = async (s: SubRow) => {
     setEditId(s.id);
+    setEditingActiveIp(s.activeIp ? s.activeIp.replace(/\/\d+$/, "") : null);
     setOriginalProfileId(s.profile.id);
     setPlanChangeMode("PRORATA_NOW");
     setSendCoaOnProfileChange(true);
@@ -1527,7 +1537,9 @@ export default function LanggananPage() {
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {pagedRows.map((s) => {
                       const revealed = revealedPasswords[s.id];
-                      const ipUrl = sanitizeHttpUrl(s.activeIp || s.staticIp);
+                      const displayIp = (s.activeIp || s.staticIp || "").replace(/\/\d+$/, "");
+                      const ipUrl = sanitizeHttpUrl(displayIp);
+                      const profileColor = sanitizeHexColor(s.profile.color);
                       return (
                         <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                           <td className="px-3 py-3">
@@ -1579,10 +1591,17 @@ export default function LanggananPage() {
                             {s.profile.tierType || "RUMAHAN"}
                           </td>
                           <td className="whitespace-nowrap px-3 py-3">
-                            <span className="font-bold text-slate-900 dark:text-slate-100">
-                              {s.profile.name}
+                            <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
+                              <span
+                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: profileColor }}
+                              />
+                              <span>{s.profile.name}</span>
                             </span>
-                            <span className="tabular-nums ml-1.5 inline-flex rounded bg-sky-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                            <span
+                              className="tabular-nums ml-1.5 inline-flex rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white"
+                              style={{ backgroundColor: profileColor }}
+                            >
                               {fmtRp(s.profile.price)}
                             </span>
                           </td>
@@ -1647,7 +1666,7 @@ export default function LanggananPage() {
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-300"
                               >
-                                {s.activeIp || s.staticIp}
+                                {displayIp}
                                 <ExternalLink className="h-2.5 w-2.5" />
                               </a>
                             ) : (
@@ -2052,12 +2071,19 @@ export default function LanggananPage() {
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Input
-                label="IP Statis (Opsional)"
-                placeholder="Kosongkan jika dinamis"
-                value={form.staticIp}
-                onChange={(e) => setForm({ ...form, staticIp: e.target.value })}
-              />
+              <div>
+                <Input
+                  label="IP Statis (Opsional)"
+                  placeholder="Kosongkan jika dinamis"
+                  value={form.staticIp}
+                  onChange={(e) => setForm({ ...form, staticIp: e.target.value })}
+                />
+                {editId && editingActiveIp ? (
+                  <p className="mt-1 text-[11px] font-medium text-teal-600 dark:text-teal-400">
+                    IP RADIUS tersinkron: <span className="font-mono font-semibold">{editingActiveIp}</span>
+                  </p>
+                ) : null}
+              </div>
               <Input
                 label="MAC Address"
                 placeholder="AA:BB:CC:DD:EE:FF"

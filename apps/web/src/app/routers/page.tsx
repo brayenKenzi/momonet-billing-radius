@@ -18,6 +18,7 @@ import {
   Trash2
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { SelectionActionBar } from "@/components/ui/SelectionActionBar";
 import {
   BannerNotice,
   Button,
@@ -118,6 +119,7 @@ export default function RoutersPage() {
   const [syncingSnmp, setSyncingSnmp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -176,6 +178,7 @@ export default function RoutersPage() {
     setError(null);
     try {
       setRows(await apiFetch<NasRow[]>("/api/routers"));
+      setSelectedIds([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat router");
     } finally {
@@ -459,36 +462,106 @@ export default function RoutersPage() {
               action={<Button onClick={openAdd}><Plus className="h-4 w-4" /> Tambah Router</Button>}
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Nama Router</th>
-                    <th className="px-4 py-3 font-semibold">Tipe Koneksi</th>
-                    <th className="px-4 py-3 font-semibold">IP NAS &amp; Pembagian IP</th>
-                    <th className="px-4 py-3 font-semibold">Online</th>
-                    <th className="px-4 py-3 font-semibold">Script</th>
-                    <th className="px-4 py-3 font-semibold">SNMP MikroTik</th>
-                    <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="whitespace-nowrap bg-slate-50 px-4 py-3 text-right font-semibold lg:sticky lg:right-0 lg:z-10 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-950">
-                      Aksi
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {rows.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-3.5 font-semibold">
-                        <div className="flex items-center gap-2">
-                          <RouterIcon className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-                          <div>
-                            <div>{r.name}</div>
-                            <div className="text-[11px] font-normal text-slate-400">
-                              ROS {r.routerOsVersion.toUpperCase()} · {r.isolirAction}
+            <>
+              {(() => {
+                const selectedRows = rows.filter((r) => selectedIds.includes(r.id));
+                const selectedSingle = selectedRows.length === 1 ? selectedRows[0] : null;
+                return (
+                  <SelectionActionBar
+                    count={selectedIds.length}
+                    label="router dipilih"
+                    singleName={selectedSingle ? `${selectedSingle.name} (${selectedSingle.ipAddress})` : null}
+                    onClear={() => setSelectedIds([])}
+                  >
+                    {selectedSingle ? (
+                      <>
+                        <Button size="sm" variant="secondary" onClick={() => openEdit(selectedSingle)}>
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => void handleShowScript(selectedSingle)}>
+                          <Code2 className="h-3.5 w-3.5" /> Script
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => void handleDelete(selectedSingle)}>
+                          <Trash2 className="h-3.5 w-3.5" /> Hapus
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={async () => {
+                          if (!confirm(`Hapus ${selectedRows.length} router terpilih?`)) return;
+                          for (const rt of selectedRows) {
+                            await apiFetch(`/api/routers/${rt.id}`, { method: "DELETE" });
+                          }
+                          setNotice({ type: "success", message: `${selectedRows.length} router dihapus.` });
+                          await load();
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus ({selectedIds.length})
+                      </Button>
+                    )}
+                  </SelectionActionBar>
+                );
+              })()}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={rows.length > 0 && rows.every((r) => selectedIds.includes(r.id))}
+                          onChange={() =>
+                            setSelectedIds(
+                              rows.length > 0 && rows.every((r) => selectedIds.includes(r.id))
+                                ? []
+                                : rows.map((r) => r.id)
+                            )
+                          }
+                        />
+                      </th>
+                      <th className="px-4 py-3 font-semibold">Nama Router</th>
+                      <th className="px-4 py-3 font-semibold">Tipe Koneksi</th>
+                      <th className="px-4 py-3 font-semibold">IP NAS &amp; Pembagian IP</th>
+                      <th className="px-4 py-3 font-semibold">Online</th>
+                      <th className="px-4 py-3 font-semibold">Script</th>
+                      <th className="px-4 py-3 font-semibold">SNMP MikroTik</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {rows.map((r) => (
+                      <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-3 py-3.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(r.id)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(r.id) ? prev.filter((x) => x !== r.id) : [...prev, r.id]
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="px-4 py-3.5 font-semibold">
+                          <div className="flex items-center gap-2">
+                            <RouterIcon className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => openEdit(r)}
+                                className="text-left text-teal-700 hover:underline dark:text-teal-300"
+                                title="Klik untuk edit router"
+                              >
+                                {r.name}
+                              </button>
+                              <div className="text-[11px] font-normal text-slate-400">
+                                ROS {r.routerOsVersion.toUpperCase()} · {r.isolirAction}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
                       <td className="px-4 py-3.5 text-xs">
                         <StatusBadge tone={isExternalType(r.connectionType) ? "sky" : "slate"}>
                           {r.connectionType}
@@ -546,21 +619,12 @@ export default function RoutersPage() {
                           </StatusBadge>
                         </button>
                       </td>
-                      <td className="whitespace-nowrap bg-white px-4 py-3.5 text-right lg:sticky lg:right-0 lg:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] dark:bg-slate-900">
-                        <div className="inline-flex items-center gap-1">
-                          <Button variant="secondary" size="sm" onClick={() => openEdit(r)} title="Edit">
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button variant="ghost" size="sm" onClick={() => handleDelete(r)} title="Hapus">
-                            <Trash2 className="h-4 w-4 text-rose-500" />
-                          </Button>
-                        </div>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Surface>
       </div>
