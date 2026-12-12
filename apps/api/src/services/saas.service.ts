@@ -1,6 +1,8 @@
-import { prisma } from "../lib/db";
+import { masterPrisma } from "../lib/db";
+import { invalidateTenantHostCache } from "../lib/tenant-host";
 import { syncAllActiveRadiusRealms } from "../routes/system.routes";
 import { createAndEnqueueWaLog } from "./fonnte.service";
+import { createAndInitializeTenantDatabase } from "./tenant-db.service";
 
 export interface SaasPlan {
   slug: "starter" | "basic" | "premium" | "gold" | "corporate";
@@ -149,7 +151,7 @@ export function computeSaasOrderAmount(plan: SaasPlan, billingCycle: string): nu
 }
 
 export async function getSaasBaseDomain(): Promise<string> {
-  const sys = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+  const sys = await masterPrisma.systemSetting.findUnique({ where: { id: "default" } });
   return (sys?.saasBaseDomain || "brayenkenzi.my.id")
     .trim()
     .toLowerCase()
@@ -183,7 +185,7 @@ export async function isSubdomainAvailable(
 
   const now = new Date();
   const [existingTenant, activeOrder] = await Promise.all([
-    prisma.tenant.findFirst({
+    masterPrisma.tenant.findFirst({
       where: {
         OR: [
           { code: { equals: code, mode: "insensitive" } },
@@ -191,7 +193,7 @@ export async function isSubdomainAvailable(
         ]
       }
     }),
-    prisma.tenantOrder.findFirst({
+    masterPrisma.tenantOrder.findFirst({
       where: {
         subdomainCode: code,
         status: "UNPAID",
@@ -221,32 +223,40 @@ export async function isSubdomainAvailable(
 }
 
 export async function provisionTenantFromOrder(orderId: string) {
-  const order = await prisma.tenantOrder.findUnique({ where: { id: orderId } });
+  const order = await masterPrisma.tenantOrder.findUnique({ where: { id: orderId } });
   if (!order) {
     throw new Error("Order pendaftaran tidak ditemukan");
   }
 
   if (order.provisionedAt && order.tenantId) {
-    const existing = await prisma.tenant.findUnique({ where: { id: order.tenantId } });
+    const existing = await masterPrisma.tenant.findUnique({ where: { id: order.tenantId } });
     if (existing) {
       return { tenant: existing, alreadyProvisioned: true };
     }
   }
 
-  const adminRole = await prisma.role.findFirst({
-    where: {
-      OR: [{ name: "ADMIN" }, { name: "SUPERADMIN" }, { permissions: { has: "*" } }]
-    },
-    orderBy: { createdAt: "asc" }
-  });
-  if (!adminRole) {
-    throw new Error("Role admin default tidak ditemukan");
-  }
-
   const durationDays = order.billingCycle === "YEARLY" ? 365 : 30;
   const expiredAt = new Date(Date.now() + durationDays * 86400 * 1000);
 
-  const provisioned = await prisma.$transaction(async (tx) => {
+  // Buat & inisialisasi database PostgreSQL khusus yang terpisah penuh untuk klien ini
+  const dbName = await createAndInitializeTenantDatabase({
+    code: order.subdomainCode,
+    name: order.ispName,
+    domain: order.domain,
+    ownerName: order.ownerName,
+    ownerPhone: order.ownerPhone,
+    planName: order.planName,
+    maxRouters: order.maxRouters,
+    maxCustomers: order.maxCustomers,
+    maxVouchers: order.maxVouchers,
+    monthlyFee: order.amount,
+    expiredAt,
+    adminFullName: order.ownerName,
+    adminUsername: order.adminUsername,
+    adminPasswordHash: order.adminPassHash
+  });
+
+  const provisioned = await masterPrisma.$transaction(async (tx) => {
     let tenant = await tx.tenant.findFirst({
       where: {
         OR: [{ code: order.subdomainCode }, { domain: order.domain }]
@@ -259,6 +269,7 @@ export async function provisionTenantFromOrder(orderId: string) {
           code: order.subdomainCode,
           name: order.ispName,
           domain: order.domain,
+          dbName,
           ownerName: order.ownerName,
           ownerPhone: order.ownerPhone,
           planName: order.planName,
@@ -268,58 +279,14 @@ export async function provisionTenantFromOrder(orderId: string) {
           monthlyFee: order.amount,
           radiusPrefix: "",
           expiredAt,
-          note: `Auto-provisioned dari order ${order.orderCode} (${order.billingCycle})`,
+          note: `Database terpisah: ${dbName} (Order ${order.orderCode} - ${order.billingCycle})`,
           isActive: true
         }
       });
-    }
-
-    await tx.systemSetting.upsert({
-      where: { id: tenant.id },
-      update: {
-        companyName: order.ispName,
-        hotspotName: order.ispName,
-        csWhatsapp: order.ownerPhone,
-        genieacsNbiUrl: "",
-        hotspotDnsName: "",
-        nmsUrl: ""
-      },
-      create: {
-        id: tenant.id,
-        companyName: order.ispName,
-        hotspotName: order.ispName,
-        csWhatsapp: order.ownerPhone,
-        genieacsNbiUrl: "",
-        hotspotDnsName: "",
-        nmsUrl: "",
-        radiusRealms: order.subdomainCode,
-        radiusStripRealm: true
-      }
-    });
-
-    const existingRegion = await tx.region.findFirst({ where: { tenantId: tenant.id } });
-    if (!existingRegion) {
-      await tx.region.create({
-        data: {
-          tenantId: tenant.id,
-          name: "Pusat",
-          description: `Wilayah default ${order.ispName}`
-        }
-      });
-    }
-
-    const existingUser = await tx.user.findUnique({ where: { username: order.adminUsername } });
-    if (!existingUser) {
-      await tx.user.create({
-        data: {
-          tenantId: tenant.id,
-          fullName: order.ownerName,
-          username: order.adminUsername,
-          phone: order.ownerPhone,
-          passwordHash: order.adminPassHash,
-          roleId: adminRole.id,
-          isActive: true
-        }
+    } else if (!tenant.dbName) {
+      tenant = await tx.tenant.update({
+        where: { id: tenant.id },
+        data: { dbName }
       });
     }
 
@@ -336,15 +303,17 @@ export async function provisionTenantFromOrder(orderId: string) {
 
     await tx.auditLog.create({
       data: {
+        tenantId: "default",
         actorName: "Sistem SaaS",
         action: "PROVISION_SAAS_TENANT",
-        detail: `Aktivasi otomatis subdomain https://${order.domain} untuk ${order.ispName} (Order ${order.orderCode})`
+        detail: `Aktivasi otomatis subdomain https://${order.domain} (DB: ${dbName}) untuk ${order.ispName}`
       }
     });
 
     return { tenant, order: updatedOrder, alreadyProvisioned: false };
   });
 
+  invalidateTenantHostCache();
   await syncAllActiveRadiusRealms().catch(() => null);
 
   if (order.ownerPhone && !provisioned.alreadyProvisioned) {

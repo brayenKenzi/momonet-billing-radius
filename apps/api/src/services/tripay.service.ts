@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { prisma } from "../lib/db";
+import { getTenantPublicUrl, isMasterContext, masterPrisma, prisma } from "../lib/db";
 import { decryptSecret } from "../lib/crypto";
 import { settleInvoicePayment } from "./billing.service";
 import { createAndEnqueueWaLog } from "./fonnte.service";
@@ -15,6 +15,35 @@ interface TripayRuntimeConfig {
 
 export async function getTripayConfig(): Promise<TripayRuntimeConfig> {
   const sys = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+  const allowEnv = isMasterContext();
+  const env = ((sys?.tripayEnv || (allowEnv ? process.env.TRIPAY_ENV : undefined) || "sandbox") === "production"
+    ? "production"
+    : "sandbox") as "sandbox" | "production";
+
+  const merchantCode = sys?.tripayMerchantCode || (allowEnv ? process.env.TRIPAY_MERCHANT_CODE || "" : "");
+  const apiKey = sys?.tripayApiKeyEnc
+    ? decryptSecret(sys.tripayApiKeyEnc)
+    : allowEnv
+      ? process.env.TRIPAY_API_KEY || ""
+      : "";
+  const privateKey = sys?.tripayPrivateKeyEnc
+    ? decryptSecret(sys.tripayPrivateKeyEnc)
+    : allowEnv
+      ? process.env.TRIPAY_PRIVATE_KEY || ""
+      : "";
+
+  return {
+    env,
+    merchantCode,
+    apiKey,
+    privateKey,
+    baseUrl:
+      env === "production" ? "https://tripay.co.id/api" : "https://tripay.co.id/api-sandbox"
+  };
+}
+
+async function getMasterTripayConfig(): Promise<TripayRuntimeConfig> {
+  const sys = await masterPrisma.systemSetting.findUnique({ where: { id: "default" } });
   const env = ((sys?.tripayEnv || process.env.TRIPAY_ENV || "sandbox") === "production"
     ? "production"
     : "sandbox") as "sandbox" | "production";
@@ -109,13 +138,13 @@ export async function createTripayTransaction(invoiceId: string, channelCode: st
     privateKey: cfg.privateKey
   });
 
-  const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+  const publicUrl = getTenantPublicUrl();
   const payload = {
     method: channelCode,
     merchant_ref: merchantRef,
     amount,
     customer_name: invoice.subscription.customer.name,
-    customer_email: invoice.subscription.customer.email || `${invoice.subscription.username}@momonet.local`,
+    customer_email: invoice.subscription.customer.email || `${invoice.subscription.username}@client.local`,
     customer_phone: invoice.subscription.customer.phone,
     order_items: [
       {
@@ -201,7 +230,7 @@ export async function createSaasTripayTransaction(
   },
   channelCode: string
 ) {
-  const cfg = await getTripayConfig();
+  const cfg = await getMasterTripayConfig();
   if (!cfg.apiKey || !cfg.privateKey || !cfg.merchantCode) {
     throw new Error("Kredensial Tripay (Merchant Code, API Key, Private Key) belum dikonfigurasi");
   }
@@ -213,7 +242,7 @@ export async function createSaasTripayTransaction(
     privateKey: cfg.privateKey
   });
 
-  const publicUrl = process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id";
+  const publicUrl = getTenantPublicUrl();
   const payload = {
     method: channelCode,
     merchant_ref: order.orderCode,
@@ -268,11 +297,6 @@ export async function createSaasTripayTransaction(
 }
 
 export async function processTripayWebhook(rawBody: string, signatureHeader: string) {
-  const cfg = await getTripayConfig();
-  if (!verifyTripayCallbackSignature(rawBody, signatureHeader, cfg.privateKey)) {
-    throw new Error("Signature webhook Tripay tidak valid");
-  }
-
   const payload = JSON.parse(rawBody) as {
     reference: string;
     merchant_ref: string;
@@ -287,7 +311,11 @@ export async function processTripayWebhook(rawBody: string, signatureHeader: str
   };
 
   if (payload.merchant_ref?.startsWith("SAAS-")) {
-    const order = await prisma.tenantOrder.findUnique({
+    const masterCfg = await getMasterTripayConfig();
+    if (!verifyTripayCallbackSignature(rawBody, signatureHeader, masterCfg.privateKey)) {
+      throw new Error("Signature webhook Tripay tidak valid");
+    }
+    const order = await masterPrisma.tenantOrder.findUnique({
       where: { orderCode: payload.merchant_ref }
     });
     if (!order) {
@@ -296,7 +324,7 @@ export async function processTripayWebhook(rawBody: string, signatureHeader: str
     if (order.status === "PAID" && order.provisionedAt) {
       return { success: true, idempotent: true, unisolated: false };
     }
-    await prisma.tenantOrder.update({
+    await masterPrisma.tenantOrder.update({
       where: { id: order.id },
       data: {
         status: payload.status,
@@ -307,6 +335,11 @@ export async function processTripayWebhook(rawBody: string, signatureHeader: str
       await provisionTenantFromOrder(order.id);
     }
     return { success: true, idempotent: false, unisolated: false };
+  }
+
+  const cfg = await getTripayConfig();
+  if (!verifyTripayCallbackSignature(rawBody, signatureHeader, cfg.privateKey)) {
+    throw new Error("Signature webhook Tripay tidak valid");
   }
 
   const pgTx = await prisma.pgTransaction.findUnique({
@@ -350,17 +383,23 @@ export async function processTripayWebhook(rawBody: string, signatureHeader: str
 // === Tripay Merchant 2 — Khusus Top-Up Saldo & PPOB Pelanggan (Audit Terpisah) ===
 export async function getTripayPpobConfig(): Promise<TripayRuntimeConfig> {
   const sys = await prisma.systemSetting.findUnique({ where: { id: "default" } });
-  const env = ((sys?.tripayPpobEnv || process.env.TRIPAY_PPOB_ENV || "sandbox") === "production"
+  const allowEnv = isMasterContext();
+  const env = ((sys?.tripayPpobEnv || (allowEnv ? process.env.TRIPAY_PPOB_ENV : undefined) || "sandbox") === "production"
     ? "production"
     : "sandbox") as "sandbox" | "production";
 
-  const merchantCode = sys?.tripayPpobMerchantCode || process.env.TRIPAY_PPOB_MERCHANT_CODE || "";
+  const merchantCode =
+    sys?.tripayPpobMerchantCode || (allowEnv ? process.env.TRIPAY_PPOB_MERCHANT_CODE || "" : "");
   const apiKey = sys?.tripayPpobApiKeyEnc
     ? decryptSecret(sys.tripayPpobApiKeyEnc)
-    : process.env.TRIPAY_PPOB_API_KEY || "";
+    : allowEnv
+      ? process.env.TRIPAY_PPOB_API_KEY || ""
+      : "";
   const privateKey = sys?.tripayPpobPrivateKeyEnc
     ? decryptSecret(sys.tripayPpobPrivateKeyEnc)
-    : process.env.TRIPAY_PPOB_PRIVATE_KEY || "";
+    : allowEnv
+      ? process.env.TRIPAY_PPOB_PRIVATE_KEY || ""
+      : "";
 
   return {
     env,
@@ -419,13 +458,13 @@ export async function createTripayClientTopup(customerId: string, amount: number
     privateKey: cfg.privateKey
   });
 
-  const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+  const publicUrl = getTenantPublicUrl();
   const payload = {
     method: channelCode,
     merchant_ref: merchantRef,
     amount: cleanAmount,
     customer_name: customer.name,
-    customer_email: customer.email || `${customer.customerCode.toLowerCase()}@momonet.local`,
+    customer_email: customer.email || `${customer.customerCode.toLowerCase()}@client.local`,
     customer_phone: customer.phone,
     order_items: [
       {

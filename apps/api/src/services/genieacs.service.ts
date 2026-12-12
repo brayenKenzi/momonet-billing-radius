@@ -1,4 +1,4 @@
-import { prisma } from "../lib/db";
+import { isMasterContext, prisma } from "../lib/db";
 
 export interface NormalizedAcsDevice {
   id: string;
@@ -138,12 +138,11 @@ export function normalizeGenieDevice(raw: Record<string, unknown>, nowMs = Date.
   };
 }
 
-export async function getGenieAcsUrl(tenantId = "default"): Promise<string> {
-  const sys = await prisma.systemSetting.findUnique({ where: { id: tenantId } });
-  const rawUrl =
-    tenantId === "default"
-      ? process.env.GENIEACS_NBI_URL || sys?.genieacsNbiUrl || "http://172.25.0.1:7557"
-      : sys?.genieacsNbiUrl || "";
+export async function getGenieAcsUrl(_tenantId = "default"): Promise<string> {
+  const sys = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+  const rawUrl = isMasterContext()
+    ? process.env.GENIEACS_NBI_URL || sys?.genieacsNbiUrl || "http://172.25.0.1:7557"
+    : sys?.genieacsNbiUrl || "";
   if (!rawUrl.trim()) {
     throw new Error("GenieACS NBI URL belum dikonfigurasi");
   }

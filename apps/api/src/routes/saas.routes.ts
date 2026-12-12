@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { prisma } from "../lib/db";
+import { masterPrisma } from "../lib/db";
 import { hashPassword } from "../lib/crypto";
 import { requireSuperAdmin } from "../lib/auth";
 import { createRateLimiter } from "../lib/rate-limit";
@@ -88,7 +88,7 @@ export async function registerSaasRoutes(app: FastifyInstance) {
   app.get("/api/public/saas/config", async () => {
     const [baseDomain, branding] = await Promise.all([
       getSaasBaseDomain(),
-      prisma.systemSetting.findUnique({
+      masterPrisma.systemSetting.findUnique({
         where: { id: "default" },
         select: {
           companyName: true,
@@ -165,16 +165,6 @@ export async function registerSaasRoutes(app: FastifyInstance) {
         return reply.code(409).send({ error: subCheck.reason || "Subdomain tidak tersedia" });
       }
 
-      const usernameExists = await prisma.user.findUnique({
-        where: { username: d.adminUsername.trim() },
-        select: { id: true }
-      });
-      if (usernameExists) {
-        return reply.code(409).send({
-          error: `Username admin "${d.adminUsername.trim()}" sudah digunakan. Silakan pilih username lain.`
-        });
-      }
-
       const amount = computeSaasOrderAmount(plan, d.billingCycle);
       const orderCode = `SAAS-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
 
@@ -226,7 +216,7 @@ export async function registerSaasRoutes(app: FastifyInstance) {
         };
       }
 
-      const created = await prisma.tenantOrder.create({
+      const created = await masterPrisma.tenantOrder.create({
         data: {
           orderCode,
           planSlug: plan.slug,
@@ -259,7 +249,7 @@ export async function registerSaasRoutes(app: FastifyInstance) {
 
   app.get("/api/public/saas/orders/:orderCode", async (request, reply) => {
     const { orderCode } = request.params as { orderCode: string };
-    const order = await prisma.tenantOrder.findUnique({ where: { orderCode } });
+    const order = await masterPrisma.tenantOrder.findUnique({ where: { orderCode } });
     if (!order) {
       return reply.code(404).send({ error: "Pesanan tidak ditemukan" });
     }
@@ -267,7 +257,7 @@ export async function registerSaasRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/saas/orders", { preHandler: [requireSuperAdmin] }, async () => {
-    const orders = await prisma.tenantOrder.findMany({
+    const orders = await masterPrisma.tenantOrder.findMany({
       orderBy: { createdAt: "desc" },
       take: 50
     });

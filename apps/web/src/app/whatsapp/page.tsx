@@ -67,11 +67,11 @@ const WA_EMOJIS = [
 ];
 
 const SAMPLE_PREVIEW_VALUES: Record<string, string> = {
-  nama_pelanggan: "BRAYEN KENZI",
-  nama: "BRAYEN KENZI",
+  nama_pelanggan: "Budi Santoso",
+  nama: "Budi Santoso",
   nolayanan: "261209001",
   id_pelanggan: "261209001",
-  phone: "6285156525848",
+  phone: "6281234567890",
   alamat_pasang: "Jl. Merdeka No. 12, Jakarta",
   alamat: "Jl. Merdeka No. 12, Jakarta",
   profile: "HOME 20M",
@@ -82,14 +82,14 @@ const SAMPLE_PREVIEW_VALUES: Record<string, string> = {
   jenis_tagihan: "Pascabayar",
   tgl_aktif: "09 Desember 2026",
   tgl_isolir: "09 Januari 2027",
-  link_client_area: "https://billing.brayenkenzi.my.id/portal",
+  link_client_area: "https://billing.namaisp.id/portal",
   invoice: "INV-20261209-001",
   no_invoice: "INV-20261209-001",
   jatuh_tempo: "20 Desember 2026",
   total: "Rp 150.000",
   nominal: "Rp 150.000",
-  link_invoice: "https://billing.brayenkenzi.my.id/portal",
-  link_bayar: "https://billing.brayenkenzi.my.id/portal",
+  link_invoice: "https://billing.namaisp.id/portal",
+  link_bayar: "https://billing.namaisp.id/portal",
   channel: "QRIS Tripay",
   tgl_lunas: "09 Desember 2026, 14:30",
   no_tiket: "TKT-908121",
@@ -112,9 +112,14 @@ const SAMPLE_PREVIEW_VALUES: Record<string, string> = {
 };
 
 function renderPreviewText(raw: string): string {
-  return raw.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key: string) =>
-    key in SAMPLE_PREVIEW_VALUES ? SAMPLE_PREVIEW_VALUES[key] : match
-  );
+  const originPortal =
+    typeof window !== "undefined" ? `${window.location.origin}/portal` : SAMPLE_PREVIEW_VALUES.link_client_area;
+  return raw.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key: string) => {
+    if (key === "link_client_area" || key === "link_invoice" || key === "link_bayar") {
+      return originPortal;
+    }
+    return key in SAMPLE_PREVIEW_VALUES ? SAMPLE_PREVIEW_VALUES[key] : match;
+  });
 }
 
 function renderFormattedLine(line: string): React.ReactNode {

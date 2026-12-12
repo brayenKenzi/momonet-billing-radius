@@ -1,6 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { changePasswordSchema, loginSchema, nasDeviceSchema, serviceProfileSchema, createSubscriptionSchema, billingSettingSchema } from "@momonet/shared";
-import { prisma, getRadiusPool, getRedis } from "../lib/db";
+import { getCurrentTenantContext, getRadiusPool, getRedis, getTenantPublicUrl, isMasterContext, prisma } from "../lib/db";
 import { decryptSecret, encryptSecret, hashPassword, hashToken, signJwt, verifyPassword } from "../lib/crypto";
 import { getEffectiveTenantId, requireAuth, requirePermission } from "../lib/auth";
 import { resolveTenantByHost } from "../lib/tenant-host";
@@ -127,18 +127,22 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     }
 
     const isSuperAdmin =
-      user.role.permissions.includes("*") && (!user.tenantId || user.tenantId === "default");
+      isMasterContext() &&
+      user.role.permissions.includes("*") &&
+      (!user.tenantId || user.tenantId === "default");
 
-    const hostTenant = await resolveTenantByHost(request).catch(() => null);
-    if (hostTenant) {
-      if (hostTenant.id !== "default" && !hostTenant.isActive) {
-        return reply.code(403).send({ error: `Akun Site "${hostTenant.name}" sedang dinonaktifkan` });
-      }
-      if (hostTenant.id !== "default" && hostTenant.expiredAt && hostTenant.expiredAt < new Date()) {
-        return reply.code(403).send({ error: `Masa aktif Site "${hostTenant.name}" telah berakhir` });
-      }
-      if (!isSuperAdmin && (user.tenantId || "default") !== hostTenant.id) {
-        return reply.code(403).send({ error: "Akun ini tidak terdaftar untuk subdomain ini" });
+    if (isMasterContext()) {
+      const hostTenant = await resolveTenantByHost(request).catch(() => null);
+      if (hostTenant) {
+        if (hostTenant.id !== "default" && !hostTenant.isActive) {
+          return reply.code(403).send({ error: `Akun Site "${hostTenant.name}" sedang dinonaktifkan` });
+        }
+        if (hostTenant.id !== "default" && hostTenant.expiredAt && hostTenant.expiredAt < new Date()) {
+          return reply.code(403).send({ error: `Masa aktif Site "${hostTenant.name}" telah berakhir` });
+        }
+        if (!isSuperAdmin && (user.tenantId || "default") !== hostTenant.id) {
+          return reply.code(403).send({ error: "Akun ini tidak terdaftar untuk subdomain ini" });
+        }
       }
     }
 
@@ -178,13 +182,14 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       maxAge: 7 * 86400
     });
 
+    const tenantCtx = getCurrentTenantContext();
     return {
       token,
       user: {
         id: user.id,
         tenantId: user.tenantId || "default",
-        tenantCode: tenant?.code || "utama",
-        tenantName: tenant?.name || "Site Utama",
+        tenantCode: tenant?.code || tenantCtx?.tenantCode || "utama",
+        tenantName: tenant?.name || tenantCtx?.tenantName || "Site Utama",
         isSuperAdmin,
         fullName: user.fullName,
         username: user.username,
@@ -350,7 +355,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
         activeSubscriptions: activeSubCount,
         totalSubscriptions,
         totalVouchers,
-        totalOnlineSessions: onlineSessions.length,
+        totalOnlineSessions: voucherOnline + pppoeOnline,
         nasCount
       },
       recentLogs
@@ -427,7 +432,13 @@ export async function registerCoreRoutes(app: FastifyInstance) {
 
   app.get("/api/routers/static-routing-script", { preHandler: [requirePermission("router.script")] }, async (request) => {
     const q = (request.query || {}) as { gateway?: string };
-    const vpnHost = process.env.VPN_PUBLIC_HOST || "billing.brayenkenzi.my.id";
+    let fallbackHost = "billing.brayenkenzi.my.id";
+    try {
+      fallbackHost = new URL(getTenantPublicUrl()).hostname;
+    } catch {
+      // ignore
+    }
+    const vpnHost = process.env.VPN_PUBLIC_HOST || fallbackHost;
     return { script: generateStaticRoutingScript(q.gateway || "192.168.1.1", vpnHost) };
   });
 
@@ -552,8 +563,14 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     const vpnPassword = nas.vpnPasswordEnc ? decryptSecret(nas.vpnPasswordEnc) : null;
     const radiusServerIp = process.env.RADIUS_PUBLIC_OR_VPN_IP || "10.10.10.7";
     const vpnServerIp = process.env.VPN_GATEWAY_IP || "172.31.192.1";
-    const vpnHost = process.env.VPN_PUBLIC_HOST || "billing.brayenkenzi.my.id";
-    const billingPublicUrl = process.env.PUBLIC_APP_URL || "https://billing.brayenkenzi.my.id";
+    const billingPublicUrl = getTenantPublicUrl();
+    let fallbackHost = "billing.brayenkenzi.my.id";
+    try {
+      fallbackHost = new URL(billingPublicUrl).hostname;
+    } catch {
+      // ignore
+    }
+    const vpnHost = process.env.VPN_PUBLIC_HOST || fallbackHost;
 
     const generated = generateMikrotikRouterScript({
       routerName: nas.name,
@@ -839,14 +856,17 @@ export async function registerCoreRoutes(app: FastifyInstance) {
     const tenantId = getEffectiveTenantId(request);
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const [total, psbThisMonth, inactive, isolated, onlineSessions] = await Promise.all([
+    const [total, psbThisMonth, inactive, isolated, subUsernames, onlineSessions] = await Promise.all([
       prisma.subscription.count({ where: { tenantId } }),
       prisma.subscription.count({ where: { tenantId, installDate: { gte: startOfMonth } } }),
       prisma.subscription.count({ where: { tenantId, status: { in: ["SUSPENDED", "TERMINATED"] } } }),
       prisma.subscription.count({ where: { tenantId, status: "ISOLATED" } }),
+      prisma.subscription.findMany({ where: { tenantId }, select: { username: true } }),
       listOnlineSessions(10000).catch(() => [])
     ]);
-    return { total, psbThisMonth, inactive, isolated, online: onlineSessions.length };
+    const subSet = new Set(subUsernames.map((s) => s.username));
+    const online = onlineSessions.filter((s) => subSet.has(s.username)).length;
+    return { total, psbThisMonth, inactive, isolated, online };
   });
 
   app.get("/api/subscriptions/export-secret", { preHandler: [requirePermission("langganan.view")] }, async (request) => {
@@ -1279,7 +1299,7 @@ export async function registerCoreRoutes(app: FastifyInstance) {
       addressList: d.addressList
     });
 
-    const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+    const publicUrl = getTenantPublicUrl();
     await queueTriggerNotification({
       triggerType: "REGISTRASI",
       phone: created.sub.customer.phone,

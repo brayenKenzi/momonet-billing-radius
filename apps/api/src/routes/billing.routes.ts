@@ -5,7 +5,7 @@ import {
   rapelInvoiceSchema,
   tripayCreateSchema
 } from "@momonet/shared";
-import { prisma } from "../lib/db";
+import { getTenantPublicUrl, prisma } from "../lib/db";
 import { getEffectiveTenantId, requirePermission } from "../lib/auth";
 import {
   calculatePpnAmount,
@@ -110,7 +110,7 @@ export async function registerBillingRoutes(app: FastifyInstance) {
       });
       createdCount += 1;
 
-      const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+      const publicUrl = getTenantPublicUrl();
       await queueTriggerNotification({
         triggerType: "PENAGIHAN",
         phone: sub.customer.phone,
@@ -236,7 +236,7 @@ export async function registerBillingRoutes(app: FastifyInstance) {
       await unisolateSubscription(sub.id, request.authUser?.fullName || "Kasir");
     }
 
-    const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+    const publicUrl = getTenantPublicUrl();
     await queueTriggerNotification({
       triggerType: "LUNAS",
       phone: sub.customer.phone,
@@ -354,7 +354,7 @@ export async function registerBillingRoutes(app: FastifyInstance) {
       }
     });
     if (!inv) return reply.code(404).send({ error: "Invoice tidak ditemukan" });
-    const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+    const publicUrl = getTenantPublicUrl();
     const logId = await queueTriggerNotification({
       triggerType: "PENAGIHAN",
       phone: inv.subscription.customer.phone,

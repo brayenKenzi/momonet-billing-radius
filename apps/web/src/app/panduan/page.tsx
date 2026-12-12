@@ -17,7 +17,7 @@ const GUIDES = [
     icon: ShieldCheck,
     title: "2. Pengaturan Domain / Realm PPPoE Fleksibel",
     steps: [
-      "Jika pada MikroTik > RADIUS Anda mengisi kolom Domain (misal momonet), user ONT dengan format username@momonet akan dinormalisasi otomatis.",
+      "Jika pada MikroTik > RADIUS Anda mengisi kolom Domain (misal namaisp), user ONT dengan format username@namaisp akan dinormalisasi otomatis.",
       "Aktifkan atau matikan daftar realm langsung melalui menu Setting → Tab Domain tanpa perlu restart server."
     ]
   },

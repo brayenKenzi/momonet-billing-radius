@@ -327,7 +327,7 @@ export default function LeafletMap({
             <input
               value={areaQuery}
               onChange={(e) => setAreaQuery(e.target.value)}
-              placeholder="Cari wilayah / kecamatan / kota (mis. Kotamobagu)..."
+              placeholder="Cari wilayah / kecamatan / kota..."
               className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             {(areaQuery || selectedArea) ? (

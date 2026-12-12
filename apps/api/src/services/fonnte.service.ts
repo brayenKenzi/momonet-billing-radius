@@ -1,5 +1,5 @@
 import { normalizePhone, formatRupiah } from "@momonet/shared";
-import { prisma } from "../lib/db";
+import { getCurrentTenantContext, isMasterContext, prisma } from "../lib/db";
 import { decryptSecret } from "../lib/crypto";
 import { enqueueWhatsappMessage } from "../lib/queues";
 import type { WaTriggerTypeKey } from "./wa-templates";
@@ -64,7 +64,12 @@ export async function createAndEnqueueWaLog(params: {
   const setting = await prisma.systemSetting.findUnique({ where: { id: "default" } });
   const baseDelayMs = (setting?.fonnteDelaySeconds ?? 3) * 1000;
   await enqueueWhatsappMessage(
-    { waLogId: log.id, phone: normalizedPhone, message: params.message },
+    {
+      waLogId: log.id,
+      phone: normalizedPhone,
+      message: params.message,
+      tenantDbName: getCurrentTenantContext()?.dbName || null
+    },
     baseDelayMs + (params.extraDelayMs ?? 0)
   );
   return { id: log.id, deduplicated: false };
@@ -95,7 +100,9 @@ export async function sendViaFonnte(params: {
   const setting = await prisma.systemSetting.findUnique({ where: { id: "default" } });
   const token = setting?.fonnteTokenEnc
     ? decryptSecret(setting.fonnteTokenEnc)
-    : process.env.FONNTE_TOKEN || "";
+    : isMasterContext()
+      ? process.env.FONNTE_TOKEN || ""
+      : "";
 
   if (!token) {
     return {

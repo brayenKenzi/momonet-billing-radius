@@ -222,11 +222,9 @@ export async function registerNetworkAutomationRoutes(app: FastifyInstance) {
   app.post("/api/nms/sync", { preHandler: [requirePermission("ftth.update")] }, async (request, reply) => {
     const tenantId = getEffectiveTenantId(request);
     try {
-      if (tenantId !== "default") {
-        const cfg = await getNmsRuntimeConfig(tenantId);
-        if (!cfg.url) {
-          return { ok: true, skippedNoChange: true, totalOnu: 0 };
-        }
+      const cfg = await getNmsRuntimeConfig(tenantId);
+      if (!cfg.url) {
+        return { ok: true, skippedNoChange: true, totalOnu: 0 };
       }
       return await syncNmsDelta({ force: true });
     } catch (err) {

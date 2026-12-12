@@ -140,7 +140,7 @@ export default function SettingPage() {
       }
       setForm({
         ...s,
-        radiusRealms: s.radiusRealms ?? "momonet",
+        radiusRealms: s.radiusRealms ?? "",
         radiusStripRealm: s.radiusStripRealm ?? true,
         saasBaseDomain: s.saasBaseDomain ?? "brayenkenzi.my.id"
       });
@@ -329,11 +329,11 @@ export default function SettingPage() {
         <div className="flex flex-wrap gap-2">
           {[
             { id: "utama", label: "1. Pengaturan Utama" },
-            { id: "domain", label: "2. Custom Domain" },
+            { id: "domain", label: isSuperAdmin ? "2. Custom Domain" : "2. Domain & Keamanan" },
             { id: "portal", label: "3. Portal Pelanggan" },
             { id: "tripay", label: "4. Pembayaran (Tripay)" },
             ...(isSuperAdmin ? [{ id: "api", label: "5. Pengaturan API" }] : []),
-            { id: "wilayah", label: "6. Wilayah / Area" }
+            { id: "wilayah", label: isSuperAdmin ? "6. Wilayah / Area" : "5. Wilayah / Area" }
           ].map((t) => (
             <Button
               key={t.id}
@@ -457,11 +457,13 @@ export default function SettingPage() {
                     />
                     <Input
                       label="DNS Name Hotspot MikroTik"
+                      placeholder="hotspot.namaisp.net"
                       value={form.hotspotDnsName || ""}
                       onChange={(e) => setForm({ ...form, hotspotDnsName: e.target.value })}
                     />
                     <Input
                       label="GenieACS NBI URL"
+                      placeholder="http://ip-server-acs:7557"
                       value={form.genieacsNbiUrl || ""}
                       onChange={(e) => setForm({ ...form, genieacsNbiUrl: e.target.value })}
                     />
@@ -486,7 +488,7 @@ export default function SettingPage() {
                   )}
                   <Input
                     label="Whitelist IP Admin Panel (Opsional, pisahkan koma)"
-                    placeholder="10.10.10.0/24, 192.168.1.0/24"
+                    placeholder="192.168.1.0/24, 10.20.0.0/24"
                     value={form.adminWhitelistIp || ""}
                     onChange={(e) => setForm({ ...form, adminWhitelistIp: e.target.value })}
                   />
@@ -497,7 +499,7 @@ export default function SettingPage() {
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         Aktifkan jika MikroTik menggunakan kolom Domain / Realm (contoh: user{" "}
-                        <code>AYEN@momonet</code> dicocokkan dengan akun <code>AYEN</code>). Matikan jika
+                        <code>pelanggan@namaisp</code> dicocokkan dengan akun <code>pelanggan</code>). Matikan jika
                         login wajib persis sama dengan username.
                       </p>
                     </div>
@@ -512,7 +514,7 @@ export default function SettingPage() {
                     </label>
                     <Input
                       label="Daftar Domain / Realm Diizinkan (pisahkan koma)"
-                      placeholder="momonet, isp.net"
+                      placeholder="namaisp, isp.net"
                       value={form.radiusRealms || ""}
                       onChange={(e) => setForm({ ...form, radiusRealms: e.target.value })}
                       disabled={!form.radiusStripRealm}
@@ -529,7 +531,7 @@ export default function SettingPage() {
                           </h3>
                           <p className="text-xs text-slate-500 dark:text-slate-400">
                             Setiap site mendapatkan database billing terisolasi &amp; alamat subdomain otomatis
-                            (misal: <code>qairennet.{form.saasBaseDomain || "brayenkenzi.my.id"}</code>).
+                            (misal: <code>namaisp.{form.saasBaseDomain || "brayenkenzi.my.id"}</code>).
                           </p>
                         </div>
                       </div>
@@ -552,19 +554,19 @@ export default function SettingPage() {
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         <Input
                           label="Nama Subdomain *"
-                          placeholder="qairennet"
+                          placeholder="namasite"
                           value={newSite.code}
                           onChange={(e) => setNewSite({ ...newSite, code: e.target.value.toLowerCase() })}
                         />
                         <Input
                           label="Nama ISP / Site *"
-                          placeholder="Qairen Net"
+                          placeholder="Nama ISP"
                           value={newSite.name}
                           onChange={(e) => setNewSite({ ...newSite, name: e.target.value })}
                         />
                         <Input
                           label="Username Admin Site *"
-                          placeholder="adminqairen"
+                          placeholder="adminsite"
                           value={newSite.adminUsername}
                           onChange={(e) => setNewSite({ ...newSite, adminUsername: e.target.value })}
                         />
@@ -898,7 +900,7 @@ export default function SettingPage() {
                     />
                     <Input
                       label="Whitelist IP/CIDR (Opsional)"
-                      placeholder="10.10.10.0/24"
+                      placeholder="192.168.1.0/24"
                       value={newKeyIp}
                       onChange={(e) => setNewKeyIp(e.target.value)}
                     />
@@ -975,7 +977,7 @@ export default function SettingPage() {
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                       <Input
                         label="Nama Wilayah *"
-                        placeholder="Contoh: Kecamatan Panakkukang"
+                        placeholder="Contoh: Area Pusat / Zona 1"
                         value={regionName}
                         onChange={(e) => setRegionName(e.target.value)}
                       />

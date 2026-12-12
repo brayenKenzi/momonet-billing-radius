@@ -465,7 +465,7 @@ function DaftarContent() {
                     required
                     minLength={3}
                     maxLength={32}
-                    placeholder="qairennet"
+                    placeholder="namaisp"
                     value={subdomainCode}
                     onChange={(e) => setSubdomainCode(e.target.value.toLowerCase())}
                     className="h-10 flex-1 bg-transparent px-2.5 font-mono text-sm focus:outline-none"
@@ -493,7 +493,7 @@ function DaftarContent() {
                   <input
                     type="text"
                     required
-                    placeholder="Contoh: Qairen Fiber Net"
+                    placeholder="Contoh: Nusantara Fiber Net"
                     value={ispName}
                     onChange={(e) => setIspName(e.target.value)}
                     className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -536,7 +536,7 @@ function DaftarContent() {
                     type="text"
                     required
                     minLength={3}
-                    placeholder="adminqairen"
+                    placeholder="adminisp"
                     value={adminUsername}
                     onChange={(e) => setAdminUsername(e.target.value)}
                     className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"

@@ -77,6 +77,6 @@ export function buildOltSnmpScript(params: {
     `# Konfigurasi SNMPv2c Umum (${params.vendor})`,
     `Community Read  : ${params.communityRead}`,
     `Community Write : ${params.communityWrite}`,
-    `Pastikan UDP port 161 diizinkan dari IP VPN / Server 10.10.10.7.`
+    `Pastikan UDP port 161 diizinkan dari IP VPN / Server RADIUS.`
   ].join("\n");
 }

@@ -1,11 +1,12 @@
 import crypto from "crypto";
 import { FastifyInstance } from "fastify";
 import { ALL_PERMISSIONS, waConfigSchema, waSendSchema } from "@momonet/shared";
-import { prisma } from "../lib/db";
+import { getCurrentTenantContext, getTenantPrisma, isMasterContext, masterPrisma, prisma } from "../lib/db";
 import { encryptSecret, hashPassword } from "../lib/crypto";
 import { getEffectiveTenantId, requireAuth, requirePermission, requireSuperAdmin } from "../lib/auth";
-import { resolveTenantByHost } from "../lib/tenant-host";
+import { invalidateTenantHostCache } from "../lib/tenant-host";
 import { syncRadiusRealms } from "../services/radius-sync.service";
+import { createAndInitializeTenantDatabase, dropTenantDatabase } from "../services/tenant-db.service";
 import { createRateLimiter } from "../lib/rate-limit";
 import { createAndEnqueueWaLog } from "../services/fonnte.service";
 import {
@@ -104,35 +105,64 @@ export function validateLogoUrl(raw: string | null | undefined): string | null {
 }
 
 export async function syncAllActiveRadiusRealms(): Promise<void> {
-  const settings = await prisma.systemSetting.findMany({
-    where: { radiusStripRealm: true },
-    select: { radiusRealms: true }
+  const realmSet = new Set<string>();
+  const addFromSetting = (s: { radiusRealms: string; radiusStripRealm: boolean } | null) => {
+    if (!s || !s.radiusStripRealm) return;
+    for (const r of (s.radiusRealms || "").split(/[\s,;]+/)) {
+      const clean = r.trim().toLowerCase();
+      if (clean) realmSet.add(clean);
+    }
+  };
+
+  const masterSetting = await masterPrisma.systemSetting.findUnique({
+    where: { id: "default" },
+    select: { radiusRealms: true, radiusStripRealm: true }
   });
-  const combined = Array.from(
-    new Set(
-      settings
-        .flatMap((s) => (s.radiusRealms || "").split(/[\s,;]+/))
-        .map((r) => r.trim().toLowerCase())
-        .filter(Boolean)
-    )
-  );
+  addFromSetting(masterSetting);
+
+  const now = new Date();
+  const activeTenants = await masterPrisma.tenant.findMany({
+    where: {
+      isActive: true,
+      dbName: { not: null },
+      OR: [{ expiredAt: null }, { expiredAt: { gt: now } }]
+    },
+    select: { dbName: true }
+  });
+
+  for (const t of activeTenants) {
+    if (!t.dbName) continue;
+    try {
+      const tSetting = await getTenantPrisma(t.dbName).systemSetting.findUnique({
+        where: { id: "default" },
+        select: { radiusRealms: true, radiusStripRealm: true }
+      });
+      addFromSetting(tSetting);
+    } catch {
+      // Lewati DB tenant yang belum siap
+    }
+  }
+
+  const combined = Array.from(realmSet);
   await syncRadiusRealms(combined.join(","), combined.length > 0);
 }
 
 export async function registerSystemRoutes(app: FastifyInstance) {
   // Public Branding (Nama & Logo ISP untuk Halaman Login & Portal per subdomain)
-  app.get("/api/public/branding", async (request) => {
-    const hostTenant = await resolveTenantByHost(request).catch(() => null);
-    const settingId = hostTenant?.id || "default";
+  app.get("/api/public/branding", async (_request, reply) => {
+    const ctx = getCurrentTenantContext();
     const s = await prisma.systemSetting.upsert({
-      where: { id: settingId },
+      where: { id: "default" },
       update: {},
       create: {
-        id: settingId,
-        companyName: hostTenant?.name || "Billing ISP",
-        hotspotName: hostTenant?.name || "HOTSPOT ISP"
+        id: "default",
+        companyName: ctx?.tenantName || "Billing ISP",
+        hotspotName: ctx?.tenantName || "HOTSPOT ISP"
       }
     });
+    reply
+      .header("Vary", "Host, X-Forwarded-Host")
+      .header("Cache-Control", "no-store");
     return {
       companyName: s.companyName,
       companySlogan: s.companySlogan,
@@ -141,7 +171,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       csWhatsapp: s.csWhatsapp,
       portalInfoBanner: s.portalInfoBanner,
       portalLoginMode: s.portalLoginMode,
-      tenantCode: hostTenant?.code || "utama"
+      tenantCode: ctx?.tenantCode || "utama"
     };
   });
 
@@ -154,16 +184,16 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
     const q = (request.query || {}) as { identifier?: string };
-    const hostTenant = await resolveTenantByHost(request).catch(() => null);
-    const settingId = hostTenant?.id || "default";
+    const ctx = getCurrentTenantContext();
     const s = await prisma.systemSetting.upsert({
-      where: { id: settingId },
+      where: { id: "default" },
       update: {},
       create: {
-        id: settingId,
-        companyName: hostTenant?.name || "Billing ISP"
+        id: "default",
+        companyName: ctx?.tenantName || "Billing ISP"
       }
     });
+    reply.header("Vary", "Host, X-Forwarded-Host");
     const base = {
       companyName: s.companyName,
       companySlogan: s.companySlogan,
@@ -223,11 +253,12 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       where: { id: "default" },
       select: { companyLogoUrl: true }
     });
+    reply.header("Vary", "Host, X-Forwarded-Host");
     const decoded = decodeFaviconPayload(s?.companyLogoUrl);
     if (decoded) {
       return reply
         .header("Content-Type", decoded.contentType)
-        .header("Cache-Control", "public, max-age=300")
+        .header("Cache-Control", "public, max-age=60")
         .send(decoded.buffer);
     }
 
@@ -242,7 +273,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
           if (buf.byteLength > 0 && buf.byteLength <= 1_048_576) {
             return reply
               .header("Content-Type", ct.split(";")[0])
-              .header("Cache-Control", "public, max-age=300")
+              .header("Cache-Control", "public, max-age=60")
               .send(buf);
           }
         }
@@ -253,7 +284,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
 
     return reply
       .header("Content-Type", "image/svg+xml; charset=utf-8")
-      .header("Cache-Control", "public, max-age=300")
+      .header("Cache-Control", "public, max-age=60")
       .send(DEFAULT_FAVICON_SVG);
   });
 
@@ -266,7 +297,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     });
     return {
       delaySeconds: setting.fonnteDelaySeconds,
-      hasFonnteToken: Boolean(setting.fonnteTokenEnc || process.env.FONNTE_TOKEN)
+      hasFonnteToken: Boolean(setting.fonnteTokenEnc || (isMasterContext() && process.env.FONNTE_TOKEN))
     };
   });
 
@@ -442,7 +473,12 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "Pesan sudah terkirim atau sedang diproses" });
     }
     await prisma.waLog.update({ where: { id }, data: { status: "QUEUED", errorMsg: null } });
-    await enqueueWhatsappMessage({ waLogId: log.id, phone: log.phone, message: log.message });
+    await enqueueWhatsappMessage({
+      waLogId: log.id,
+      phone: log.phone,
+      message: log.message,
+      tenantDbName: getCurrentTenantContext()?.dbName || null
+    });
     return { ok: true };
   });
 
@@ -477,14 +513,13 @@ export async function registerSystemRoutes(app: FastifyInstance) {
   });
 
   // System Settings 5 Tabs (/setting)
-  app.get("/api/settings", { preHandler: [requirePermission("setting.manage")] }, async (request) => {
-    const tenantId = getEffectiveTenantId(request);
-    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+  app.get("/api/settings", { preHandler: [requirePermission("setting.manage")] }, async () => {
+    const tenant = await prisma.tenant.findUnique({ where: { id: "default" } });
     const s = await prisma.systemSetting.upsert({
-      where: { id: tenantId },
+      where: { id: "default" },
       update: {},
       create: {
-        id: tenantId,
+        id: "default",
         companyName: tenant?.name || "Billing ISP",
         hotspotName: tenant?.name || "HOTSPOT ISP"
       }
@@ -504,8 +539,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
   });
 
   app.put("/api/settings", { preHandler: [requirePermission("setting.manage")] }, async (request, reply) => {
-    const tenantId = getEffectiveTenantId(request);
-    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+    const tenant = await prisma.tenant.findUnique({ where: { id: "default" } });
     const body = (request.body || {}) as Record<string, unknown>;
     const updateData: Record<string, unknown> = {};
     const stringFields = [
@@ -537,7 +571,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     }
     if (
       typeof body.saasBaseDomain === "string" &&
-      tenantId === "default" &&
+      isMasterContext() &&
       request.authUser?.isSuperAdmin
     ) {
       const cleanedBase = body.saasBaseDomain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
@@ -579,10 +613,10 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     }
 
     await prisma.systemSetting.upsert({
-      where: { id: tenantId },
+      where: { id: "default" },
       update: updateData,
       create: {
-        id: tenantId,
+        id: "default",
         companyName: tenant?.name || "Billing ISP",
         hotspotName: tenant?.name || "HOTSPOT ISP",
         ...updateData
@@ -701,45 +735,49 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  // === MULTI-SITE / AKUN PENYEWA RADIUS (/tenants) ===
+  // === MULTI-SITE / AKUN PENYEWA RADIUS (DATABASE-PER-TENANT, KHUSUS MASTER CONTROL PLANE) ===
   app.get("/api/tenants/switchable", { preHandler: [requireAuth] }, async (request) => {
-    if (request.authUser?.isSuperAdmin) {
-      return prisma.tenant.findMany({
+    if (isMasterContext() && request.authUser?.isSuperAdmin) {
+      return masterPrisma.tenant.findMany({
         where: { isActive: true },
         orderBy: { createdAt: "asc" },
         select: { id: true, code: true, name: true, planName: true }
       });
     }
     return prisma.tenant.findMany({
-      where: { id: request.authUser?.tenantId || "default" },
+      where: { id: "default" },
       select: { id: true, code: true, name: true, planName: true }
     });
   });
 
   app.get("/api/tenants", { preHandler: [requireSuperAdmin] }, async () => {
-    const tenants = await prisma.tenant.findMany({ orderBy: { createdAt: "asc" } });
-    const [userCounts, routerCounts, subCounts, voucherCounts] = await Promise.all([
-      prisma.user.groupBy({ by: ["tenantId"], _count: { id: true } }),
-      prisma.nasDevice.groupBy({ by: ["tenantId"], _count: { id: true } }),
-      prisma.subscription.groupBy({ by: ["tenantId"], _count: { id: true } }),
-      prisma.voucher.groupBy({ by: ["tenantId"], _count: { id: true } })
-    ]);
-    const toMap = (rows: Array<{ tenantId: string; _count: { id: number } }>) =>
-      new Map(rows.map((r) => [r.tenantId, r._count.id]));
-    const uMap = toMap(userCounts);
-    const rMap = toMap(routerCounts);
-    const sMap = toMap(subCounts);
-    const vMap = toMap(voucherCounts);
-
-    return tenants.map((t) => ({
-      ...t,
-      stats: {
-        users: uMap.get(t.id) || 0,
-        routers: rMap.get(t.id) || 0,
-        customers: sMap.get(t.id) || 0,
-        vouchers: vMap.get(t.id) || 0
-      }
-    }));
+    const tenants = await masterPrisma.tenant.findMany({ orderBy: { createdAt: "asc" } });
+    const results = await Promise.all(
+      tenants.map(async (t) => {
+        if (t.dbName) {
+          try {
+            const tdb = getTenantPrisma(t.dbName);
+            const [users, routers, customers, vouchers] = await Promise.all([
+              tdb.user.count(),
+              tdb.nasDevice.count(),
+              tdb.subscription.count(),
+              tdb.voucher.count()
+            ]);
+            return { ...t, stats: { users, routers, customers, vouchers } };
+          } catch {
+            return { ...t, stats: { users: 0, routers: 0, customers: 0, vouchers: 0 } };
+          }
+        }
+        const [users, routers, customers, vouchers] = await Promise.all([
+          masterPrisma.user.count({ where: { tenantId: t.id } }),
+          masterPrisma.nasDevice.count({ where: { tenantId: t.id } }),
+          masterPrisma.subscription.count({ where: { tenantId: t.id } }),
+          masterPrisma.voucher.count({ where: { tenantId: t.id } })
+        ]);
+        return { ...t, stats: { users, routers, customers, vouchers } };
+      })
+    );
+    return results;
   });
 
   app.post("/api/tenants", { preHandler: [requireSuperAdmin] }, async (request, reply) => {
@@ -774,7 +812,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "Username admin (min 3 karakter) & Password admin (min 6 karakter) wajib diisi" });
     }
 
-    const defaultSetting = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+    const defaultSetting = await masterPrisma.systemSetting.findUnique({ where: { id: "default" } });
     const baseDomain = (defaultSetting?.saasBaseDomain || "brayenkenzi.my.id")
       .trim()
       .toLowerCase()
@@ -782,100 +820,91 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       .replace(/\/+$/, "");
     const resolvedDomain = (b.domain || "").trim().toLowerCase() || `${cleanCode}.${baseDomain}`;
 
-    const duplicateDomain = await prisma.tenant.findFirst({
-      where: { domain: { equals: resolvedDomain, mode: "insensitive" } }
-    });
-    if (duplicateDomain) {
-      return reply.code(409).send({ error: `Domain/subdomain "${resolvedDomain}" sudah digunakan oleh site lain` });
-    }
-
-    const adminRole = await prisma.role.findFirst({
+    const duplicate = await masterPrisma.tenant.findFirst({
       where: {
-        OR: [{ name: "ADMIN" }, { name: "SUPERADMIN" }, { permissions: { has: "*" } }]
-      },
-      orderBy: { createdAt: "asc" }
+        OR: [
+          { code: { equals: cleanCode, mode: "insensitive" } },
+          { domain: { equals: resolvedDomain, mode: "insensitive" } }
+        ]
+      }
     });
-    if (!adminRole) {
-      return reply.code(500).send({ error: "Role admin default tidak ditemukan" });
+    if (duplicate) {
+      return reply.code(409).send({ error: `Subdomain "${resolvedDomain}" atau kode "${cleanCode}" sudah digunakan site lain` });
     }
 
-    const created = await prisma.$transaction(async (tx) => {
-      const tenant = await tx.tenant.create({
+    const planName = (b.planName || "UNLIMITED").trim() || "UNLIMITED";
+    const maxRouters = Math.max(0, Number(b.maxRouters) || 0);
+    const maxCustomers = Math.max(0, Number(b.maxCustomers) || 0);
+    const maxVouchers = Math.max(0, Number(b.maxVouchers) || 0);
+    const monthlyFee = Math.max(0, Number(b.monthlyFee) || 0);
+    const radiusPrefix = (b.radiusPrefix || "").trim().toUpperCase();
+    const expiredAt = b.expiredAt ? new Date(b.expiredAt) : null;
+    const note = b.note?.trim() || null;
+
+    const dbName = await createAndInitializeTenantDatabase({
+      code: cleanCode,
+      name: cleanName,
+      domain: resolvedDomain,
+      ownerName: b.ownerName?.trim() || null,
+      ownerPhone: b.ownerPhone?.trim() || null,
+      planName,
+      maxRouters,
+      maxCustomers,
+      maxVouchers,
+      monthlyFee,
+      radiusPrefix,
+      note,
+      expiredAt,
+      adminFullName: (b.adminFullName || `Admin ${cleanName}`).trim(),
+      adminUsername: b.adminUsername.trim(),
+      adminPasswordHash: hashPassword(b.adminPassword)
+    });
+
+    let tenant;
+    try {
+      tenant = await masterPrisma.tenant.create({
         data: {
           code: cleanCode,
           name: cleanName,
           domain: resolvedDomain,
+          dbName,
           ownerName: b.ownerName?.trim() || null,
           ownerPhone: b.ownerPhone?.trim() || null,
-          planName: (b.planName || "UNLIMITED").trim() || "UNLIMITED",
-          maxRouters: Math.max(0, Number(b.maxRouters) || 0),
-          maxCustomers: Math.max(0, Number(b.maxCustomers) || 0),
-          maxVouchers: Math.max(0, Number(b.maxVouchers) || 0),
-          monthlyFee: Math.max(0, Number(b.monthlyFee) || 0),
-          radiusPrefix: (b.radiusPrefix || "").trim().toUpperCase(),
-          expiredAt: b.expiredAt ? new Date(b.expiredAt) : null,
-          note: b.note?.trim() || null,
+          planName,
+          maxRouters,
+          maxCustomers,
+          maxVouchers,
+          monthlyFee,
+          radiusPrefix,
+          expiredAt,
+          note,
           isActive: true
         }
       });
+    } catch (err) {
+      await dropTenantDatabase(dbName).catch(() => null);
+      throw err;
+    }
 
-      await tx.systemSetting.upsert({
-        where: { id: tenant.id },
-        update: {
-          companyName: cleanName,
-          hotspotName: cleanName,
-          genieacsNbiUrl: "",
-          hotspotDnsName: "",
-          nmsUrl: ""
-        },
-        create: {
-          id: tenant.id,
-          companyName: cleanName,
-          hotspotName: cleanName,
-          genieacsNbiUrl: "",
-          hotspotDnsName: "",
-          nmsUrl: "",
-          radiusRealms: cleanCode,
-          radiusStripRealm: true
-        }
-      });
-
-      await tx.region.create({
-        data: {
-          tenantId: tenant.id,
-          name: "Pusat",
-          description: `Wilayah default ${tenant.name}`
-        }
-      });
-
-      const adminUser = await tx.user.create({
-        data: {
-          tenantId: tenant.id,
-          fullName: (b.adminFullName || `Admin ${cleanName}`).trim(),
-          username: b.adminUsername!.trim(),
-          phone: b.ownerPhone?.trim() || null,
-          passwordHash: hashPassword(b.adminPassword!),
-          roleId: adminRole.id,
-          isActive: true
-        }
-      });
-
-      return { tenant, adminUsername: adminUser.username, subdomainUrl: `https://${resolvedDomain}` };
-    });
-
+    invalidateTenantHostCache();
     await syncAllActiveRadiusRealms().catch(() => null);
 
-    await prisma.auditLog.create({
+    await masterPrisma.auditLog.create({
       data: {
         userId: request.authUser?.id,
         actorName: request.authUser?.fullName || "Super Admin",
         ipAddress: request.ip,
         action: "CREATE_TENANT",
-        detail: `Buat Site & Subdomain otomatis ${created.tenant.name} (${created.tenant.domain}) dengan admin ${created.adminUsername}`
+        detail: `Buat Site & DB khusus ${tenant.name} (${tenant.domain} / ${dbName}) dengan admin ${b.adminUsername.trim()}`
       }
     });
 
-    return reply.code(201).send(created);
+    return reply.code(201).send({
+      tenant,
+      adminUsername: b.adminUsername.trim(),
+      subdomainUrl: `https://${resolvedDomain}`,
+      dbName
+    });
   });
 
   app.put("/api/tenants/:id", { preHandler: [requireSuperAdmin] }, async (request, reply) => {
@@ -898,28 +927,41 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     if (id === "default" && b.isActive === false) {
       return reply.code(400).send({ error: "Site Utama tidak dapat dinonaktifkan" });
     }
-    const updated = await prisma.tenant.update({
+    const updateData = {
+      ...(b.name !== undefined ? { name: b.name.trim() } : {}),
+      ...(b.domain !== undefined ? { domain: b.domain?.trim() || null } : {}),
+      ...(b.ownerName !== undefined ? { ownerName: b.ownerName?.trim() || null } : {}),
+      ...(b.ownerPhone !== undefined ? { ownerPhone: b.ownerPhone?.trim() || null } : {}),
+      ...(b.planName !== undefined ? { planName: b.planName.trim() || "UNLIMITED" } : {}),
+      ...(b.maxRouters !== undefined ? { maxRouters: Math.max(0, Number(b.maxRouters) || 0) } : {}),
+      ...(b.maxCustomers !== undefined ? { maxCustomers: Math.max(0, Number(b.maxCustomers) || 0) } : {}),
+      ...(b.maxVouchers !== undefined ? { maxVouchers: Math.max(0, Number(b.maxVouchers) || 0) } : {}),
+      ...(b.monthlyFee !== undefined ? { monthlyFee: Math.max(0, Number(b.monthlyFee) || 0) } : {}),
+      ...(b.radiusPrefix !== undefined ? { radiusPrefix: b.radiusPrefix.trim().toUpperCase() } : {}),
+      ...(id === "default"
+        ? { isActive: true, expiredAt: null }
+        : {
+            ...(b.isActive !== undefined ? { isActive: Boolean(b.isActive) } : {}),
+            ...(b.expiredAt !== undefined ? { expiredAt: b.expiredAt ? new Date(b.expiredAt) : null } : {})
+          }),
+      ...(b.note !== undefined ? { note: b.note?.trim() || null } : {})
+    };
+    const updated = await masterPrisma.tenant.update({
       where: { id },
-      data: {
-        ...(b.name !== undefined ? { name: b.name.trim() } : {}),
-        ...(b.domain !== undefined ? { domain: b.domain?.trim() || null } : {}),
-        ...(b.ownerName !== undefined ? { ownerName: b.ownerName?.trim() || null } : {}),
-        ...(b.ownerPhone !== undefined ? { ownerPhone: b.ownerPhone?.trim() || null } : {}),
-        ...(b.planName !== undefined ? { planName: b.planName.trim() || "UNLIMITED" } : {}),
-        ...(b.maxRouters !== undefined ? { maxRouters: Math.max(0, Number(b.maxRouters) || 0) } : {}),
-        ...(b.maxCustomers !== undefined ? { maxCustomers: Math.max(0, Number(b.maxCustomers) || 0) } : {}),
-        ...(b.maxVouchers !== undefined ? { maxVouchers: Math.max(0, Number(b.maxVouchers) || 0) } : {}),
-        ...(b.monthlyFee !== undefined ? { monthlyFee: Math.max(0, Number(b.monthlyFee) || 0) } : {}),
-        ...(b.radiusPrefix !== undefined ? { radiusPrefix: b.radiusPrefix.trim().toUpperCase() } : {}),
-        ...(id === "default"
-          ? { isActive: true, expiredAt: null }
-          : {
-              ...(b.isActive !== undefined ? { isActive: Boolean(b.isActive) } : {}),
-              ...(b.expiredAt !== undefined ? { expiredAt: b.expiredAt ? new Date(b.expiredAt) : null } : {})
-            }),
-        ...(b.note !== undefined ? { note: b.note?.trim() || null } : {})
-      }
+      data: updateData
     });
+
+    if (updated.dbName) {
+      await getTenantPrisma(updated.dbName)
+        .tenant.update({
+          where: { id: "default" },
+          data: updateData
+        })
+        .catch(() => null);
+    }
+
+    invalidateTenantHostCache();
+    await syncAllActiveRadiusRealms().catch(() => null);
     return updated;
   });
 
@@ -928,22 +970,45 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     if (id === "default") {
       return reply.code(400).send({ error: "Site Utama (default) tidak dapat dihapus" });
     }
-    const [nasCnt, subCnt, vcCnt] = await Promise.all([
-      prisma.nasDevice.count({ where: { tenantId: id } }),
-      prisma.subscription.count({ where: { tenantId: id } }),
-      prisma.voucher.count({ where: { tenantId: id } })
-    ]);
-    if (nasCnt + subCnt + vcCnt > 0) {
-      return reply.code(400).send({
-        error: `Site masih memiliki ${nasCnt} router, ${subCnt} pelanggan, dan ${vcCnt} voucher.`
+    const tenant = await masterPrisma.tenant.findUnique({ where: { id } });
+    if (!tenant) {
+      return reply.code(404).send({ error: "Site tidak ditemukan" });
+    }
+
+    if (tenant.dbName) {
+      const tdb = getTenantPrisma(tenant.dbName);
+      const [nasCnt, subCnt, vcCnt] = await Promise.all([
+        tdb.nasDevice.count(),
+        tdb.subscription.count(),
+        tdb.voucher.count()
+      ]).catch(() => [0, 0, 0]);
+      if (nasCnt + subCnt + vcCnt > 0) {
+        return reply.code(400).send({
+          error: `Site masih memiliki ${nasCnt} router, ${subCnt} pelanggan, dan ${vcCnt} voucher.`
+        });
+      }
+      await dropTenantDatabase(tenant.dbName);
+      await masterPrisma.tenant.delete({ where: { id } });
+    } else {
+      const [nasCnt, subCnt, vcCnt] = await Promise.all([
+        masterPrisma.nasDevice.count({ where: { tenantId: id } }),
+        masterPrisma.subscription.count({ where: { tenantId: id } }),
+        masterPrisma.voucher.count({ where: { tenantId: id } })
+      ]);
+      if (nasCnt + subCnt + vcCnt > 0) {
+        return reply.code(400).send({
+          error: `Site masih memiliki ${nasCnt} router, ${subCnt} pelanggan, dan ${vcCnt} voucher.`
+        });
+      }
+      await masterPrisma.$transaction(async (tx) => {
+        await tx.region.deleteMany({ where: { tenantId: id } });
+        await tx.user.deleteMany({ where: { tenantId: id } });
+        await tx.systemSetting.deleteMany({ where: { id } });
+        await tx.tenant.delete({ where: { id } });
       });
     }
-    await prisma.$transaction(async (tx) => {
-      await tx.region.deleteMany({ where: { tenantId: id } });
-      await tx.user.deleteMany({ where: { tenantId: id } });
-      await tx.systemSetting.deleteMany({ where: { id } });
-      await tx.tenant.delete({ where: { id } });
-    });
+
+    invalidateTenantHostCache();
     await syncAllActiveRadiusRealms().catch(() => null);
     return { ok: true };
   });

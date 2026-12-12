@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { decryptSecret, encryptSecret } from "../lib/crypto";
-import { getRedis, prisma } from "../lib/db";
+import { getCurrentTenantContext, getRedis, isMasterContext, prisma } from "../lib/db";
 import { syncAllRoutersSnmp } from "./mikrotik-snmp.service";
 
 export interface RawNmsPppoe {
@@ -108,6 +108,11 @@ const REDIS_HASH_KEY = "nms:last_hash:v1";
 const REDIS_OVERVIEW_KEY = "nms:overview:v1";
 const REDIS_ALARMS_KEY = "nms:alarms:v1";
 
+function nmsKey(base: string): string {
+  const ns = getCurrentTenantContext()?.dbName || "master";
+  return `${base}:${ns}`;
+}
+
 interface CachedSession {
   key: string;
   cookie: string;
@@ -125,7 +130,7 @@ function validateNmsBaseUrl(raw: string): string {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error("Format URL NMS tidak valid (contoh: http://10.10.10.7:8080)");
+    throw new Error("Format URL NMS tidak valid (contoh: http://ip-server-nms:8080)");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error("URL NMS hanya mendukung protokol http:// atau https://");
@@ -133,21 +138,22 @@ function validateNmsBaseUrl(raw: string): string {
   return trimmed;
 }
 
-export async function getNmsRuntimeConfig(tenantId = "default") {
+export async function getNmsRuntimeConfig(_tenantId = "default") {
   const setting = await prisma.systemSetting.upsert({
-    where: { id: tenantId },
+    where: { id: "default" },
     update: {},
-    create: { id: tenantId }
+    create: { id: "default" }
   });
+  const allowEnv = isMasterContext();
 
   const url =
-    setting.nmsUrl?.trim() || (tenantId === "default" ? process.env.NMS_URL?.trim() || "" : "");
+    setting.nmsUrl?.trim() || (allowEnv ? process.env.NMS_URL?.trim() || "" : "");
   const username =
     setting.nmsUsername?.trim() ||
-    (tenantId === "default" ? process.env.NMS_USERNAME?.trim() || "" : "");
+    (allowEnv ? process.env.NMS_USERNAME?.trim() || "" : "");
   const password = setting.nmsPasswordEnc
     ? decryptSecret(setting.nmsPasswordEnc)
-    : tenantId === "default"
+    : allowEnv
       ? process.env.NMS_PASSWORD || ""
       : "";
 
@@ -155,7 +161,7 @@ export async function getNmsRuntimeConfig(tenantId = "default") {
     url,
     username,
     password,
-    hasPassword: Boolean(setting.nmsPasswordEnc || (tenantId === "default" && process.env.NMS_PASSWORD)),
+    hasPassword: Boolean(setting.nmsPasswordEnc || (allowEnv && process.env.NMS_PASSWORD)),
     syncEnabled: setting.nmsSyncEnabled,
     syncIntervalMin: setting.nmsSyncIntervalMin,
     lastSyncAt: setting.nmsLastSyncAt,
@@ -171,7 +177,7 @@ export async function updateNmsRuntimeConfig(
     nmsSyncEnabled?: boolean;
     nmsSyncIntervalMin?: number;
   },
-  tenantId = "default"
+  _tenantId = "default"
 ) {
   const cleanUrl = input.nmsUrl.trim() ? validateNmsBaseUrl(input.nmsUrl) : "";
   const interval = Math.max(1, Math.min(60, Math.round(input.nmsSyncIntervalMin ?? 5)));
@@ -186,12 +192,12 @@ export async function updateNmsRuntimeConfig(
   }
   inMemorySession = null;
   await getRedis()
-    .del(REDIS_HASH_KEY, REDIS_OVERVIEW_KEY, `${REDIS_OVERVIEW_KEY}:${tenantId}`, REDIS_ALARMS_KEY)
+    .del(nmsKey(REDIS_HASH_KEY), nmsKey(REDIS_OVERVIEW_KEY), nmsKey(REDIS_ALARMS_KEY))
     .catch(() => null);
   return prisma.systemSetting.upsert({
-    where: { id: tenantId },
+    where: { id: "default" },
     update: data,
-    create: { id: tenantId, ...data }
+    create: { id: "default", ...data }
   });
 }
 
@@ -469,8 +475,9 @@ export async function fetchNmsAlarms(forceRefresh = false): Promise<{
   olderCount: number;
 }> {
   const redis = getRedis();
+  const alarmsKey = nmsKey(REDIS_ALARMS_KEY);
   if (!forceRefresh) {
-    const cached = await redis.get(REDIS_ALARMS_KEY).catch(() => null);
+    const cached = await redis.get(alarmsKey).catch(() => null);
     if (cached) {
       return JSON.parse(cached) as { today: NmsAlarmEntry[]; olderCount: number };
     }
@@ -488,15 +495,18 @@ export async function fetchNmsAlarms(forceRefresh = false): Promise<{
     today: Array.isArray(json.today) ? json.today.slice(0, 100) : [],
     olderCount: Array.isArray(json.older) ? json.older.length : 0
   };
-  await redis.setex(REDIS_ALARMS_KEY, 30, JSON.stringify(payload)).catch(() => null);
+  await redis.setex(alarmsKey, 30, JSON.stringify(payload)).catch(() => null);
   return payload;
 }
 
 export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSyncSummary> {
   const startedAt = Date.now();
   const redis = getRedis();
+  const lockKey = nmsKey(REDIS_LOCK_KEY);
+  const hashKey = nmsKey(REDIS_HASH_KEY);
+  const overviewKey = nmsKey(REDIS_OVERVIEW_KEY);
 
-  const lockOk = await redis.set(REDIS_LOCK_KEY, "1", "EX", 55, "NX").catch(() => "OK");
+  const lockOk = await redis.set(lockKey, "1", "EX", 55, "NX").catch(() => "OK");
   if (!lockOk) {
     throw new Error("Sinkronisasi NMS sedang berjalan, tunggu beberapa detik.");
   }
@@ -533,7 +543,7 @@ export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSy
 
     const { olts, onus } = normalizeNmsOlts(rawOlts, subMap);
     const payloadHash = computeNmsPayloadHash(onus);
-    const prevHash = options?.force ? null : await redis.get(REDIS_HASH_KEY).catch(() => null);
+    const prevHash = options?.force ? null : await redis.get(hashKey).catch(() => null);
 
     const onlineOnu = onus.filter((o) => o.status === "Online").length;
     const offlineOnu = onus.length - onlineOnu;
@@ -652,10 +662,10 @@ export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSy
         }
       });
 
-      await redis.setex(REDIS_HASH_KEY, 86400, payloadHash).catch(() => null);
+      await redis.setex(hashKey, 86400, payloadHash).catch(() => null);
     }
 
-    await redis.del(REDIS_OVERVIEW_KEY).catch(() => null);
+    await redis.del(overviewKey).catch(() => null);
     await fetchNmsAlarms(true).catch(() => null);
     if (options?.force) {
       await syncAllRoutersSnmp().catch(() => null);
@@ -690,13 +700,13 @@ export async function syncNmsDelta(options?: { force?: boolean }): Promise<NmsSy
       .catch(() => null);
     throw err;
   } finally {
-    await redis.del(REDIS_LOCK_KEY).catch(() => null);
+    await redis.del(lockKey).catch(() => null);
   }
 }
 
 export async function getNmsOverview(tenantId = "default") {
   const redis = getRedis();
-  const cacheKey = `${REDIS_OVERVIEW_KEY}:${tenantId}`;
+  const cacheKey = nmsKey(REDIS_OVERVIEW_KEY);
   const cached = await redis.get(cacheKey).catch(() => null);
   if (cached) {
     return JSON.parse(cached);
@@ -716,7 +726,7 @@ export async function getNmsOverview(tenantId = "default") {
           }
         })
       : Promise.resolve([]),
-    cfg.url && tenantId === "default" ? cfgIsConfiguredSafe() : Promise.resolve({ today: [], olderCount: 0 }),
+    cfg.url ? cfgIsConfiguredSafe() : Promise.resolve({ today: [], olderCount: 0 }),
     prisma.nasDevice.findMany({
       where: { tenantId, isActive: true },
       orderBy: { name: "asc" },
@@ -804,7 +814,7 @@ export async function getNmsOverview(tenantId = "default") {
     olderAlarmCount: alarms.olderCount
   };
 
-  await redis.setex(REDIS_OVERVIEW_KEY, 30, JSON.stringify(result)).catch(() => null);
+  await redis.setex(cacheKey, 30, JSON.stringify(result)).catch(() => null);
   return result;
 }
 

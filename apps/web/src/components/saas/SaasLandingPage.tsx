@@ -148,7 +148,7 @@ const DEMO_TABS = [
       { label: "Tingkat Lunas", value: "95,4%" }
     ],
     rows: [
-      { col1: "AYEN@momonet", col2: "20 Mbps Rumahan", col3: "10.12.4.18", col4: "ONLINE" },
+      { col1: "budi.net@ispku", col2: "20 Mbps Rumahan", col3: "10.12.4.18", col4: "ONLINE" },
       { col1: "budi.fiber", col2: "30 Mbps Bisnis", col3: "10.12.4.92", col4: "ONLINE" },
       { col1: "toko.harapan", col2: "15 Mbps Rumahan", col3: "10.200.0.14", col4: "ISOLIR" }
     ]

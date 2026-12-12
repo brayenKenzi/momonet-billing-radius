@@ -8,7 +8,8 @@ import { registerVoucherMitraRoutes } from "./routes/voucher-mitra.routes";
 import { registerPortalTicketFtthRoutes } from "./routes/portal-ticket-ftth.routes";
 import { registerNetworkAutomationRoutes } from "./routes/network-automation.routes";
 import { registerSaasRoutes } from "./routes/saas.routes";
-import { prisma } from "./lib/db";
+import { masterPrisma, prisma, runWithTenantContext, runWithTenantDb } from "./lib/db";
+import { resolveTenantByHost } from "./lib/tenant-host";
 import { decryptSecret } from "./lib/crypto";
 import {
   getServiceRadiusGroupKey,
@@ -16,10 +17,62 @@ import {
   syncSubscriptionToRadius
 } from "./services/radius-sync.service";
 import { getVoucherRadiusGroupKey, syncVoucherProfileToRadius } from "./services/voucher.service";
+import {
+  migrateLegacyTenantToDedicatedDb,
+  pushSchemaToTenantDatabase
+} from "./services/tenant-db.service";
 
 declare module "fastify" {
   interface FastifyRequest {
     rawBodyText?: string;
+  }
+}
+
+async function syncRadiusForCurrentDatabase() {
+  const [svcProfiles, vcProfiles, subs] = await Promise.all([
+    prisma.serviceProfile.findMany(),
+    prisma.voucherProfile.findMany(),
+    prisma.subscription.findMany({
+      where: { status: { in: ["ACTIVE", "ISOLATED"] } },
+      select: {
+        username: true,
+        passwordEnc: true,
+        profileId: true,
+        status: true,
+        staticIp: true,
+        addressList: true
+      }
+    })
+  ]);
+  for (const p of svcProfiles) {
+    await syncProfileToRadius({
+      groupKey: getServiceRadiusGroupKey(p.id),
+      mikrotikGroup: p.radiusGroup,
+      rateLimit: p.rateLimit,
+      framedPool: p.framedPool,
+      sharedUsers: p.sharedUsers
+    });
+  }
+  for (const vp of vcProfiles) {
+    await syncVoucherProfileToRadius({
+      groupKey: getVoucherRadiusGroupKey(vp.id),
+      mikrotikGroup: vp.radiusGroup,
+      rateLimit: vp.rateLimit,
+      addressList: vp.addressList,
+      sharedUsers: vp.sharedUsers,
+      quotaMb: vp.quotaMb,
+      durationMin: vp.durationMin
+    });
+  }
+  for (const s of subs) {
+    await syncSubscriptionToRadius({
+      username: s.username,
+      passwordPlain: decryptSecret(s.passwordEnc),
+      radiusGroup: getServiceRadiusGroupKey(s.profileId),
+      status: s.status,
+      staticIp: s.staticIp,
+      addressList: s.addressList
+    });
   }
 }
 
@@ -43,6 +96,40 @@ async function bootstrap() {
     } catch (err) {
       done(err as Error, undefined);
     }
+  });
+
+  // Database-per-Tenant routing: ikat setiap request subdomain klien ke database khusus miliknya
+  app.addHook("onRequest", (request, reply, done) => {
+    resolveTenantByHost(request)
+      .then((hostTenant) => {
+        if (!hostTenant || !hostTenant.dbName) {
+          done();
+          return;
+        }
+        const url = request.url || "";
+        const isPublicSafe = url.startsWith("/api/health") || url.startsWith("/api/public/");
+        if (!isPublicSafe) {
+          if (!hostTenant.isActive) {
+            reply.code(403).send({ error: `Akun Site "${hostTenant.name}" sedang dinonaktifkan` });
+            return;
+          }
+          if (hostTenant.expiredAt && hostTenant.expiredAt < new Date()) {
+            reply.code(403).send({ error: `Masa aktif Site "${hostTenant.name}" telah berakhir` });
+            return;
+          }
+        }
+        runWithTenantContext(
+          {
+            dbName: hostTenant.dbName,
+            tenantId: hostTenant.id,
+            tenantCode: hostTenant.code,
+            tenantName: hostTenant.name,
+            domain: hostTenant.domain || `${hostTenant.code}.brayenkenzi.my.id`
+          },
+          () => done()
+        );
+      })
+      .catch((err) => done(err as Error));
   });
 
   app.addHook("onSend", async (_request, reply, payload) => {
@@ -107,7 +194,7 @@ async function bootstrap() {
   await registerNetworkAutomationRoutes(app);
   await registerSaasRoutes(app);
 
-  await prisma.tenant
+  await masterPrisma.tenant
     .upsert({
       where: { id: "default" },
       update: {},
@@ -125,58 +212,54 @@ async function bootstrap() {
     })
     .catch(() => null);
 
-  // Sinkronkan tabel radius_realms & isolasi group SUB_<id> / VC_<id> saat startup
+  // Migrasi otomatis tenant lama yang belum punya database khusus & sinkron skema tenant DB
   try {
-    await prisma.systemSetting.upsert({
+    const clientTenants = await masterPrisma.tenant.findMany({
+      where: { id: { not: "default" } }
+    });
+    for (const t of clientTenants) {
+      if (!t.dbName) {
+        const dbName = await migrateLegacyTenantToDedicatedDb(t.id);
+        app.log.info({ tenantId: t.id, code: t.code, dbName }, "[API] Tenant dimigrasikan ke database khusus");
+      } else {
+        await pushSchemaToTenantDatabase(t.dbName).catch((err) => {
+          app.log.warn({ err, dbName: t.dbName }, "[API] Gagal sinkron skema database tenant saat startup");
+        });
+      }
+    }
+  } catch (migErr) {
+    app.log.warn({ err: migErr }, "[API] Gagal pemeriksaan migrasi database tenant");
+  }
+
+  // Sinkronkan tabel radius_realms & isolasi group SUB_<id> / VC_<id> lintas master + semua DB klien
+  try {
+    await masterPrisma.systemSetting.upsert({
       where: { id: "default" },
       update: {},
       create: { id: "default" }
     });
     await syncAllActiveRadiusRealms();
+    await syncRadiusForCurrentDatabase();
 
-    const [svcProfiles, vcProfiles, subs] = await Promise.all([
-      prisma.serviceProfile.findMany(),
-      prisma.voucherProfile.findMany(),
-      prisma.subscription.findMany({
-        where: { status: { in: ["ACTIVE", "ISOLATED"] } },
-        select: {
-          username: true,
-          passwordEnc: true,
-          profileId: true,
-          status: true,
-          staticIp: true,
-          addressList: true
+    const activeClientDbs = await masterPrisma.tenant.findMany({
+      where: { id: { not: "default" }, isActive: true, dbName: { not: null } },
+      select: { id: true, code: true, name: true, domain: true, dbName: true }
+    });
+    for (const t of activeClientDbs) {
+      if (!t.dbName) continue;
+      await runWithTenantDb(
+        t.dbName,
+        async () => {
+          await syncRadiusForCurrentDatabase();
+        },
+        {
+          tenantId: t.id,
+          tenantCode: t.code,
+          tenantName: t.name,
+          domain: t.domain || ""
         }
-      })
-    ]);
-    for (const p of svcProfiles) {
-      await syncProfileToRadius({
-        groupKey: getServiceRadiusGroupKey(p.id),
-        mikrotikGroup: p.radiusGroup,
-        rateLimit: p.rateLimit,
-        framedPool: p.framedPool,
-        sharedUsers: p.sharedUsers
-      });
-    }
-    for (const vp of vcProfiles) {
-      await syncVoucherProfileToRadius({
-        groupKey: getVoucherRadiusGroupKey(vp.id),
-        mikrotikGroup: vp.radiusGroup,
-        rateLimit: vp.rateLimit,
-        addressList: vp.addressList,
-        sharedUsers: vp.sharedUsers,
-        quotaMb: vp.quotaMb,
-        durationMin: vp.durationMin
-      });
-    }
-    for (const s of subs) {
-      await syncSubscriptionToRadius({
-        username: s.username,
-        passwordPlain: decryptSecret(s.passwordEnc),
-        radiusGroup: getServiceRadiusGroupKey(s.profileId),
-        status: s.status,
-        staticIp: s.staticIp,
-        addressList: s.addressList
+      ).catch((err) => {
+        app.log.warn({ err, dbName: t.dbName }, "[API] Gagal sinkron RADIUS untuk database tenant");
       });
     }
   } catch (syncErr) {

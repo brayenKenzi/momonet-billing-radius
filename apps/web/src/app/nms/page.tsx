@@ -1004,7 +1004,7 @@ export default function NmsPage() {
         <form onSubmit={handleSaveNmsConfig} className="space-y-4">
           <Input
             label="Alamat Server NMS"
-            placeholder="http://10.10.10.7:8080"
+            placeholder="http://ip-server-nms:8080"
             value={nmsUrl}
             onChange={(e) => setNmsUrl(e.target.value)}
             required

@@ -19,6 +19,7 @@ export interface WaJobData {
   waLogId: string;
   phone: string;
   message: string;
+  tenantDbName?: string | null;
 }
 
 export const coaQueue = new Queue<CoaJobData>("coa-pod", {

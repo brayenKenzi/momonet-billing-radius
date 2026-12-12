@@ -1,5 +1,5 @@
 import { FastifyReply, FastifyRequest } from "fastify";
-import { prisma } from "./db";
+import { getCurrentTenantContext, isMasterContext, prisma } from "./db";
 import { hashToken, verifyJwt } from "./crypto";
 import { resolveTenantByHost } from "./tenant-host";
 
@@ -109,18 +109,21 @@ export async function requireAuth(
     return;
   }
 
+  const inMaster = isMasterContext();
   const isSuperAdmin =
+    inMaster &&
     session.user.role.permissions.includes("*") &&
     (session.user.tenantId === "default" || !session.user.tenantId);
 
-  const hostTenant = await resolveTenantByHost(request).catch(() => null);
+  const hostTenant = inMaster ? await resolveTenantByHost(request).catch(() => null) : null;
   request.hostTenantId = hostTenant?.id;
 
+  const activeCtx = getCurrentTenantContext();
   request.authUser = {
     id: session.user.id,
-    tenantId: session.user.tenantId || "default",
-    tenantCode: tenant?.code || "utama",
-    tenantName: tenant?.name || "Site Utama",
+    tenantId: inMaster ? session.user.tenantId || "default" : "default",
+    tenantCode: activeCtx?.tenantCode || tenant?.code || "utama",
+    tenantName: activeCtx?.tenantName || tenant?.name || "Site Utama",
     isSuperAdmin,
     username: session.user.username,
     fullName: session.user.fullName,
@@ -132,6 +135,8 @@ export async function requireAuth(
 }
 
 export function getEffectiveTenantId(request: FastifyRequest): string {
+  // Di dalam database khusus client (Database-per-Tenant), seluruh tabel memakai tenantId = "default"
+  if (!isMasterContext()) return "default";
   const user = request.authUser;
   if (!user) return "default";
   if (user.isSuperAdmin) {
@@ -152,8 +157,8 @@ export async function requireSuperAdmin(
 ): Promise<void> {
   await requireAuth(request, reply);
   if (reply.sent || !request.authUser) return;
-  if (!request.authUser.isSuperAdmin) {
-    reply.code(403).send({ error: "Hanya Super Admin Site Utama yang dapat mengelola akun multi-site" });
+  if (!isMasterContext() || !request.authUser.isSuperAdmin) {
+    reply.code(403).send({ error: "Akses khusus Administrator Pusat" });
   }
 }
 

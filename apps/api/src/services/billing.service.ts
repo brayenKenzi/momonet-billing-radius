@@ -4,7 +4,7 @@ import {
   InvoiceStatus,
   SubscriptionStatus
 } from "@prisma/client";
-import { prisma } from "../lib/db";
+import { getTenantPublicUrl, prisma } from "../lib/db";
 import { enqueueCoaDisconnect } from "../lib/queues";
 import {
   getActiveSessionForUser,
@@ -145,7 +145,7 @@ export async function isolateSubscription(
     }
   });
   if (latestUnpaid) {
-    const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+    const publicUrl = getTenantPublicUrl();
     await queueTriggerNotification({
       triggerType: "ISOLIR",
       phone: sub.customer.phone,
@@ -312,7 +312,7 @@ export async function settleInvoicePayment(params: {
     }
   }
 
-  const publicUrl = process.env.PUBLIC_APP_URL || "http://10.10.10.7:4100";
+  const publicUrl = getTenantPublicUrl();
   await queueTriggerNotification({
     triggerType: "LUNAS",
     phone: result.invoice.subscription.customer.phone,

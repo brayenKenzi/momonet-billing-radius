@@ -576,7 +576,7 @@ export default function RoutersPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input
               label="Nama Router"
-              placeholder="Contoh: CCR MONGKONAI"
+              placeholder="Contoh: CCR-PUSAT-01"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               required

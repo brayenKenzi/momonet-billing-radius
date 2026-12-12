@@ -27,7 +27,7 @@ function computeInitials(name: string): string {
   if (words.length >= 2) {
     return `${words[0][0] || ""}${words[1][0] || ""}`.toUpperCase();
   }
-  return (words[0] || "MN").slice(0, 2).toUpperCase();
+  return (words[0] || "BI").slice(0, 2).toUpperCase();
 }
 
 function syncDocumentFavicon(version: string) {
@@ -61,8 +61,9 @@ export function usePublicBranding(): BrandingData {
         .then((data) => {
           if (active && data && typeof data.companyName === "string") {
             const logoVer = data.logoVersion || "default";
+            const resolvedName = data.companyName || DEFAULT_BRANDING.companyName;
             setBranding({
-              companyName: data.companyName || DEFAULT_BRANDING.companyName,
+              companyName: resolvedName,
               companySlogan: data.companySlogan || DEFAULT_BRANDING.companySlogan,
               companyLogoUrl: data.companyLogoUrl || null,
               logoVersion: logoVer,
@@ -71,6 +72,9 @@ export function usePublicBranding(): BrandingData {
               portalLoginMode: data.portalLoginMode || "NO_PASS_WEB_OTP"
             });
             syncDocumentFavicon(logoVer);
+            if (typeof document !== "undefined" && resolvedName) {
+              document.title = `${resolvedName} — Billing & Layanan Internet`;
+            }
           }
         })
         .catch(() => null);

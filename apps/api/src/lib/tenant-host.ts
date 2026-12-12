@@ -1,5 +1,22 @@
 import { FastifyRequest } from "fastify";
-import { prisma } from "./db";
+import { masterPrisma } from "./db";
+
+export interface ResolvedHostTenant {
+  id: string;
+  code: string;
+  name: string;
+  domain: string | null;
+  dbName: string | null;
+  isActive: boolean;
+  expiredAt: Date | null;
+}
+
+const HOST_CACHE_TTL_MS = 10_000;
+const hostCache = new Map<string, { expiresAt: number; value: ResolvedHostTenant | null }>();
+
+export function invalidateTenantHostCache(): void {
+  hostCache.clear();
+}
 
 export function normalizeHost(rawHost?: string | string[]): string | null {
   const first = Array.isArray(rawHost) ? rawHost[0] : rawHost;
@@ -18,22 +35,50 @@ export function extractSubdomainLabel(host: string): string | null {
   return parts[0] || null;
 }
 
-export async function resolveTenantByHost(request: FastifyRequest) {
+export async function resolveTenantByHost(
+  request: FastifyRequest
+): Promise<ResolvedHostTenant | null> {
   const rawHost = request.headers["x-forwarded-host"] || request.headers.host;
   const host = normalizeHost(rawHost);
   if (!host) return null;
 
-  const byDomain = await prisma.tenant.findFirst({
-    where: { domain: { equals: host, mode: "insensitive" } }
-  });
-  if (byDomain) return byDomain;
-
-  const label = extractSubdomainLabel(host);
-  if (!label || label === "billing" || label === "radius" || label === "www") {
-    return null;
+  const cached = hostCache.get(host);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
   }
 
-  return prisma.tenant.findFirst({
-    where: { code: { equals: label, mode: "insensitive" } }
+  let found = await masterPrisma.tenant.findFirst({
+    where: { domain: { equals: host, mode: "insensitive" } },
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      domain: true,
+      dbName: true,
+      isActive: true,
+      expiredAt: true
+    }
   });
+
+  if (!found) {
+    const label = extractSubdomainLabel(host);
+    if (label && label !== "billing" && label !== "radius" && label !== "www") {
+      found = await masterPrisma.tenant.findFirst({
+        where: { code: { equals: label, mode: "insensitive" } },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          domain: true,
+          dbName: true,
+          isActive: true,
+          expiredAt: true
+        }
+      });
+    }
+  }
+
+  const resolved = found && found.id !== "default" ? found : null;
+  hostCache.set(host, { expiresAt: Date.now() + HOST_CACHE_TTL_MS, value: resolved });
+  return resolved;
 }

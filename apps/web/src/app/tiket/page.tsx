@@ -273,7 +273,7 @@ export default function TiketPage() {
               rows={3}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Contoh: LOS merah sejak pagi, indikasi kabel dropputus..."
+              placeholder="Contoh: LOS merah sejak pagi, indikasi kabel dropcore putus..."
               className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
           </div>
